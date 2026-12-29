@@ -4,12 +4,12 @@ const today = () => L.iso(new Date());
 const fr = (s, o) => new Date(s + 'T12:00').toLocaleDateString('fr-FR', o || { weekday: 'short', day: 'numeric', month: 'short' });
 const eur = n => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const TABS = { today: 'Aujourd’hui', plan: 'Planning', budget: 'Budget', notes: 'Fiches' };
+const TABS = { home: 'Accueil', today: 'Aujourd’hui', plan: 'Planning', budget: 'Budget', notes: 'Fiches' };
 const TYPES = { rtt: 'RTT', conge: 'Congé', maladie: 'Maladie', perso: 'Rendez-vous perso', pro: 'Rendez-vous pro', formation: 'Formation', heures: 'Heures posées', astreinte: 'Astreinte' };
 /* budget maximum conseillé par poste, en % de la paie, pour une épargne de 20 % */
 const CATS = { loyer: ['Loyer', 28], courses: ['Courses', 14], resto: ['Restaurant à deux', 5], voiture: ['Voiture', 9], assvoiture: ['Assurance voiture', 4], elec: ['Électricité', 4], eau: ['Eau', 1.5], internet: ['Internet', 1.5], tel: ['Téléphone', 1], croquettes: ['Nourriture du chien', 4], asschien: ['Assurance chien', 2], autre: ['Autre', 6] };
-const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, astreinte: '', ficheTime: '07:40', cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
-let S = blank(), db, tab = 'today', day = today(), month = today().slice(0, 7), query = '', favOnly = false, urls = [], sub = 'budget', sel = today(), noteTab = 'fiche', fiche = null, fcat = '', fq = '';
+const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, hideSal: false, hideExp: false, hideAll: false, astreinte: '', ficheTime: '07:40', cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
+let S = blank(), db, tab = 'home', day = today(), month = today().slice(0, 7), query = '', favOnly = false, urls = [], sub = 'budget', sel = today(), noteTab = 'fiche', fiche = null, fcat = '', fq = '';
 const upgrade = s => { const b = blank(); return { ...b, ...s, settings: { ...b.settings, ...s.settings } }; };
 
 /* stockage local : IndexedDB */
@@ -29,6 +29,9 @@ function toast(t) { $('#msg').textContent = t; $('#msg').hidden = false; clearTi
 async function commit(t) { await save(); render(); if (t) toast(t); }
 
 const ICON = {
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7zM4 4l16 16"/>',
+  home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
   today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
   plan: '<rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4M16 3v4M3 10h18"/>',
   budget: '<rect x="3" y="6" width="18" height="14" rx="4"/><path d="M3 10h18M16 15h2"/>',
@@ -59,12 +62,15 @@ function missingDays() {
 const MEAL_EXEMPT = 21.40; /* part non soumise par repas, ligne 623 des bulletins 2026 */
 const mealCount = m => Object.entries(S.paniers).filter(([d, v]) => d.startsWith(m) && (v === '66' || v === '11')).length;
 
-function leave() {
+function leftDays() {
   const s = S.settings, t = today(), y = +t.slice(0, 4), cpStart = (t.slice(5) >= '05-01' ? y : y - 1);
   const count = (type, from, to) => new Set(L.expand(S.events.filter(e => e.type === type), from, to).map(e => e.date).filter(d => { const w = new Date(d + 'T12:00').getDay(); return w > 0 && w < 6 && !L.holidays(+d.slice(0, 4))[d]; })).size;
-  const ring = (label, quota, used, tone) => quota === '' ? '' : `<div class="stat ${tone}"><b>${+quota - used}</b><span>${label} restants</span><progress max="${+quota}" value="${Math.max(0, +quota - used)}"></progress></div>`;
   const cs = s.cycleStart || '2027-01-04', cFrom = L.addDays(cs, 56 * Math.floor(Math.round((new Date(t + 'T12:00') - new Date(cs + 'T12:00')) / 864e5) / 56));
-  const out = ring('Congés', s.cpQuota, count('conge', cpStart + '-05-01', (cpStart + 1) + '-04-30') + (+s.cpUsed || 0), 'green') + ring('RTT du cycle', s.rttQuota, count('rtt', cFrom, L.addDays(cFrom, 55)) + (+s.rttUsed || 0), 'violet');
+  return [['Congés', s.cpQuota, count('conge', cpStart + '-05-01', (cpStart + 1) + '-04-30') + (+s.cpUsed || 0), 'green'], ['RTT du cycle', s.rttQuota, count('rtt', cFrom, L.addDays(cFrom, 55)) + (+s.rttUsed || 0), 'violet']]
+    .filter(x => x[1] !== '').map(([label, quota, used, tone]) => ({ label, quota: +quota, left: +quota - used, tone }));
+}
+function leave() {
+  const out = leftDays().map(x => `<div class="stat ${x.tone}"><b>${x.left}</b><span>${x.label} restants</span><progress max="${x.quota}" value="${Math.max(0, x.left)}"></progress></div>`).join('');
   return out ? `<div class="stats">${out}</div>` : '';
 }
 
@@ -92,6 +98,8 @@ function payInputs(m) {
   const [y, mo] = m.split('-').map(Number), prev = L.iso(new Date(y, mo - 2, 1, 12)).slice(0, 7);
   return { ...i, astreinte: i.astreinte ?? (astTotal(prev) || '') };
 }
+const isReal = i => !!i && +(i.realLines || {}).net > 0;
+const computePay = i => Paie.compute(isReal(i) ? { ...i, astreinte: '' } : { ...i, grat: 0 });
 const PAY_ROWS = [['Brut', 'gross'], ['Net social', 'netSocial'], ['Net imposable', 'taxable'], ['Impôt à la source', 'tax'], ['Net versé', 'net']];
 const CODES = { 'CAMIEG': '8U1', 'CAMIEG solidarité': '8U2', 'Prévoyance': '86O', 'Couverture santé (CSM) famille': '8DZ', 'Vieillesse plafonnée': '8E0', 'Vieillesse déplafonnée': '8E1', 'Retraite complémentaire T1': '8G3', 'CEG T1': '8GA', 'Retraite supplémentaire': '8CG', 'CSG déductible (salaire)': '541', 'CSG déductible (100 %)': '540', 'CSG déductible (prévoyance)': '564', 'CSG non déductible (100 %)': '500', 'CSG non déductible (prévoyance)': '568', 'CSG non déductible (salaire)': '501', 'CRDS': '513', 'CRDS (prévoyance)': 'C17' };
 const num = v => (+v || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -100,9 +108,9 @@ function slip(i, x) {
   const tr = (code, label, detail, minus, plus, cls = '') => `<tr class="${cls}"><td><small>${code}</small> ${label}${detail ? `<small class="d">${detail}</small>` : ''}</td><td>${minus === '' ? '' : num(minus)}</td><td>${plus === '' ? '' : num(plus)}</td></tr>`;
   const gain = (code, label, v, detail = '') => +v ? tr(code, label, detail, '', v) : '';
   const c = careerAt(month) || {};
-  return `<section class="slip"><h2>Bulletin simulé</h2><p class="empty">${fr(month + '-01', { month: 'long', year: 'numeric' })}. Statut des IEG, GF ${esc(c.gf || '?')}, NR ${esc(c.nr || '?')}, échelon ${esc(c.echelon || '?')}, majoration résidentielle ${esc(c.mr || '?')} %, temps plein.</p>
+  return `<section class="slip"><h2>${isReal(i) ? 'Mon bulletin recalculé' : 'Bulletin simulé'}</h2><p class="empty">${fr(month + '-01', { month: 'long', year: 'numeric' })}. Statut des IEG, GF ${esc(c.gf || '?')}, NR ${esc(c.nr || '?')}, échelon ${esc(c.echelon || '?')}, majoration résidentielle ${esc(c.mr || '?')} %, temps plein.</p>
     <table><thead><tr><th>Rubrique</th><th>Retenu</th><th>Payé</th></tr></thead><tbody>
-    ${gain('001', 'Rémunération brute', i.base)}${gain('612', 'ICFS province', i.icfs)}${gain('303', 'Heures sup 50 %', x.hs, `${+i.hsHours} h × ${num(i.hsRate)}`)}${gain('', 'Astreinte (estimation)', i.astreinte, `${astWeeks(prev(month)).length} semaine(s)`)}${gain('613', 'Frais de séjour soumis et autres', i.other)}${gain('058', 'Avantage énergie', i.energy)}${gain('060', 'Avantage en nature', i.benefit)}
+    ${gain('001', 'Rémunération brute', i.base)}${gain('030', 'Gratification', i.grat)}${gain('612', 'ICFS province', i.icfs)}${gain('303', 'Heures sup 50 %', x.hs, `${+i.hsHours} h × ${num(i.hsRate)}`)}${gain('', 'Astreinte (estimation)', i.astreinte, `${astWeeks(prev(month)).length} semaine(s)`)}${gain('613', 'Frais de séjour soumis et autres', i.other)}${gain('058', 'Avantage énergie', i.energy)}${gain('060', 'Avantage en nature', i.benefit)}
     ${tr('MBR', 'Montant brut', '', '', x.gross, 'total')}
     ${x.lines.map(l => tr(CODES[l.label] || '', l.label, `${num(l.base)} × ${l.t} %`, l.amount, '')).join('')}
     ${gain('02S', 'Exonération heures sup', x.exo)}
@@ -116,14 +124,15 @@ function slip(i, x) {
 function payView() {
   const i = payInputs(month);
   if (!i) return `<section class="hero"><p>Votre paie</p><h3>Importez votre profil pour voir l’estimation.</h3>${btn('settings', '', 'Ouvrir les réglages', 'light')}</section>`;
-  const x = Paie.compute({ ...i, grat: 0 }), real = i.realLines || {};
+  const x = computePay(i), real = i.realLines || {}, actual = isReal(i);
   const before = prev(month);
   const rtt = L.expand(S.events.filter(e => e.type === 'rtt'), before + '-01', before + '-31').filter(e => e.date.startsWith(before)).length;
   const compare = PAY_ROWS.filter(([, k]) => real[k] !== undefined && real[k] !== '').map(([label, k]) => line(label, `Simulé ${eur(x[k])}, écart ${eur(Paie.round(+real[k] - x[k]))}`, eur(+real[k]))).join('');
-  return `<section class="hero"><p>Net estimé</p><div class="huge">${eur(x.net)}</div><p>Brut ${eur(x.gross)}</p><p class="fine">Estimation, hors gratification. Taux de fin 2026${month.startsWith('2027') ? ', non vérifiés pour 2027' : ''}.</p>${btn('pay-edit', '', 'Ajuster le mois', 'light')}</section>
+  return `<section class="hero"><p>${actual ? 'Net à payer' : 'Net estimé'}</p><div class="huge">${eur(x.net)}</div><p>Brut ${eur(x.gross)}</p><p class="fine">${actual ? 'Reprise de votre bulletin, gratification comprise.' : `Estimation, hors gratification. Taux de fin 2026${month.startsWith('2027') ? ', non vérifiés pour 2027' : ''}.`}</p>${btn('pay-edit', '', 'Ajuster le mois', 'light')}</section>
     ${x.overCeiling ? '<section class="notice">Au-dessus du plafond de la Sécurité sociale : calcul non fiable.</section>' : ''}
-    <section><h2>Préparé avec ${fr(before + '-01', { month: 'long' })}</h2>${line('Repas 66 et 11', '', mealCount(before))}${line('Heures sup', '', String(+i.hsHours || 0).replace('.', ',') + ' h')}${line('Semaines d’astreinte', '', astWeeks(before).length)}${line('RTT', 'Payés normalement, sans effet sur le net', rtt)}</section>
-    ${slip(i, x)}
+    ${actual ? '' : `<section><h2>Préparé avec ${fr(before + '-01', { month: 'long' })}</h2>${line('Repas PO et Aude', '', mealCount(before))}${line('Heures sup', '', String(+i.hsHours || 0).replace('.', ',') + ' h')}${line('Semaines d’astreinte', '', astWeeks(before).length)}${line('RTT', 'Payés normalement, sans effet sur le net', rtt)}</section>`}
+    ${block('Mes bulletins', S.pay.filter(isReal).sort((a, b) => b.id.localeCompare(a.id)).map(p => item('gomonth', p.id, fr(p.id + '-01', { month: 'long', year: 'numeric' }), p.id === month ? 'Affiché' : 'Toucher pour afficher', eur(+p.realLines.net), 'green')).join('') || empty('Aucun bulletin : importez votre profil dans Réglages, Mon profil.'))}
+    ${slip(actual ? { ...i, astreinte: '' } : { ...i, grat: '' }, x)}
     ${compare ? block('Mon vrai bulletin', compare) : ''}`;
 }
 
@@ -131,7 +140,7 @@ function incomeOf(m) {
   const b = L.budget(S.money, m), entered = L.round2(b.actual.in + b.planned.in);
   if (entered) return { value: entered, pay: false };
   const i = payInputs(m);
-  return { value: i ? Paie.compute({ ...i, grat: 0 }).net : 0, pay: !!i };
+  return { value: i ? computePay(i).net : 0, pay: !!i };
 }
 const saveRate = () => Math.min(80, Math.max(0, +S.settings.saveRate || 0));
 function limitOf(cat, income) {
@@ -153,10 +162,10 @@ function warning(data, id) {
 function advice(income, out, saved) {
   const minSave = L.round2(income * saveRate() / 100), maxOut = L.round2(income - minSave), room = L.round2(maxOut - out);
   const current = month === today().slice(0, 7), now = new Date(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
-  const gauge = (label, value, goal, text, bad) => `<div class="gauge ${bad ? 'bad' : ''}"><div><span>${label}</span><b>${eur(value)} <small>/ ${eur(goal)}</small></b></div><progress max="${goal || 1}" value="${Math.max(0, Math.min(value, goal))}"></progress><small>${text}</small></div>`;
+  const gauge = (label, value, goal, text, bad) => `<div class="gauge ${bad ? 'bad' : ''}"><div><span>${label}</span><b>${eur(value)} <small>/ <span data-k="sal">${eur(goal)}</span></small></b></div><progress max="${goal || 1}" value="${Math.max(0, Math.min(value, goal))}"></progress><small data-k="sal">${text}</small></div>`;
   const envelopes = Object.entries(CATS).map(([k, [name]]) => {
     const spent = spentOn(k, month), max = limitOf(k, income), over = spent > max;
-    return `<button class="env ${over ? 'over' : ''}" data-act="new-exp" data-id="${k}"><span><b>${name}</b><em>${eur(spent)} / ${eur(max)}</em></span><progress max="${max || 1}" value="${Math.min(spent, max)}"></progress>${over ? `<small>Attention : ${eur(L.round2(spent - max))} au-dessus</small>` : ''}</button>`;
+    return `<button class="env ${over ? 'over' : ''}" data-act="new-exp" data-id="${k}"><span><b>${name}</b><em>${eur(spent)} / <span data-k="sal">${eur(max)}</span></em></span><progress max="${max || 1}" value="${Math.min(spent, max)}"></progress>${over ? `<small>Attention : ${eur(L.round2(spent - max))} au-dessus</small>` : ''}</button>`;
   }).join('');
   return `<section><div class="title"><h2>Bien gérer ce mois</h2></div>
     ${gauge('Dépenses maximum', out, maxOut, room < 0 ? `Attention : ${eur(-room)} au-dessus` : current ? `Il reste ${eur(room)}, soit ${eur(L.round2(room / days))} par jour` : `Marge : ${eur(room)}`, room < 0)}
@@ -171,7 +180,7 @@ function debits(income) {
   const all = total(rows), now = today(), current = month === now.slice(0, 7);
   const next = current ? rows.filter(x => x.date.slice(8) >= now.slice(8)) : [];
   const body = rows.map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), `Le ${+x.date.slice(8)} du mois${+x.share !== 100 && x.share !== '' && x.share !== undefined ? `, ma part ${esc(x.share)} %` : ''}`, eur(L.share(x) / 100), 'coral')).join('');
-  return block('Prélèvements du mois', rows.length ? `${body}<div class="sum">${line('Total des prélèvements', `${rows.length} par mois, soit ${eur(L.round2(all * 12))} par an`, eur(all))}${current ? line('Encore à passer ce mois', `${next.length} à venir`, eur(total(next))) : ''}${income ? line('Reste après prélèvements', 'Pour les courses, les sorties et l’épargne', eur(L.round2(income - all))) : ''}</div>` : empty('Ajoutez votre loyer, vos abonnements et assurances : ils reviennent chaque mois tout seuls.'), btn('new-debit', '', '+ Ajouter', 'add'));
+  return block('Prélèvements du mois', rows.length ? `${body}<div class="sum">${line('Total des prélèvements', `${rows.length} par mois, soit ${eur(L.round2(all * 12))} par an`, eur(all))}${current ? line('Encore à passer ce mois', `${next.length} à venir`, eur(total(next))) : ''}${income ? line('Reste après prélèvements', 'Pour les courses, les sorties et l’épargne', `<span data-k="sal">${eur(L.round2(income - all))}</span>`) : ''}</div>` : empty('Ajoutez votre loyer, vos abonnements et assurances : ils reviennent chaque mois tout seuls.'), btn('new-debit', '', '+ Ajouter', 'add'));
 }
 
 /* une fiche par jour ouvré depuis le début du suivi */
@@ -207,7 +216,55 @@ function rappelFiches() {
   share('ene10-rappels.ics', 'text/calendar', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ENE10//FR', ...ev, 'END:VCALENDAR'].join('\r\n'));
 }
 
+/* scène de l'accueil : un poste source */
+const SCENE = `<svg class="scene" viewBox="0 0 360 150" preserveAspectRatio="xMidYMax slice" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="304" cy="40" r="17" fill="#97c11f"/><circle cx="304" cy="40" r="28" fill="#97c11f" opacity=".18"/>
+  <path d="M0 136c60-26 118-6 178-14s112-30 182-12v40H0z" fill="#fff" opacity=".08"/>
+  <path d="M-4 66C40 92 92 92 134 62M186 62c38 30 86 32 122 14M134 80c-44 30-92 30-138 8" stroke="#fff" stroke-width="1.2" opacity=".45"/>
+  <g stroke="#fff" stroke-width="2.2" opacity=".9"><path d="M140 140l16-92h8l16 92M145 112l30 0M149 90h22M153 68h14M145 112l26-22M175 112l-26-22M149 90l18-22M171 90l-18-22M132 62h56M140 80h40M160 34v14"/></g>
+  <g fill="#fff" opacity=".95"><rect x="226" y="106" width="56" height="34" rx="4"/><path d="M235 106V92M254 106V88M273 106V92" stroke="#fff" stroke-width="4"/><circle cx="235" cy="90" r="3.5"/><circle cx="254" cy="86" r="3.5"/><circle cx="273" cy="90" r="3.5"/></g>
+  <path d="M236 114v18M245 114v18M254 114v18M263 114v18M272 114v18" stroke="#1423dc" stroke-width="3"/>
+  <path d="M296 140v-30h34v30M304 120h6M316 120h6" stroke="#fff" stroke-width="2.2" opacity=".75"/><path d="M0 140h360" stroke="#fff" stroke-width="2" opacity=".55"/></svg>`;
+/* chaque somme en euros est entourée d'un repère, pour pouvoir la flouter */
+const SUM = /[-−+]?\s?\d[\d\s.,]*\s?€/g;
+function markSums(root) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = [];
+  for (let n; (n = walk.nextNode());) if (n.nodeValue.includes('€') && !n.parentElement.closest('.money, option, script, style, textarea')) found.push(n);
+  for (const node of found) {
+    const text = node.nodeValue, parts = document.createDocumentFragment(), kind = node.parentElement.closest('[data-k]')?.dataset.k || 'exp';
+    let at = 0;
+    for (const m of text.matchAll(SUM)) {
+      const span = document.createElement('span'); span.className = 'money ' + kind; span.textContent = m[0];
+      parts.append(text.slice(at, m.index), span); at = m.index + m[0].length;
+    }
+    if (!at) continue;
+    parts.append(text.slice(at)); node.replaceWith(parts);
+  }
+}
+new MutationObserver(() => { for (const el of [$('#view'), $('#dlg'), $('#msg')]) markSums(el); }).observe(document.body, { childList: true, subtree: true, characterData: true });
 const views = {
+  home() {
+    const t = today(), m = t.slice(0, 7), hour = new Date().getHours();
+    const b = L.budget(S.money, m), sum = k => L.round2(b.actual[k] + b.planned[k]), left = L.round2(incomeOf(m).value - sum('out') - sum('save'));
+    const next = L.expand(S.events.filter(e => !L.ABSENCES.includes(e.type) && e.type !== 'astreinte'), t, L.addDays(t, 60))[0];
+    const [y, mo] = m.split('-').map(Number);
+    const months = [-2, -1, 0].map(n => L.iso(new Date(y, mo - 1 + n, 1, 12)).slice(0, 7)).map(x => { const i = payInputs(x); return { x, net: i ? computePay(i).net : 0 }; });
+    const now = months[2].net, top = Math.max(1, ...months.map(x => x.net));
+    const bars = now ? `<svg class="bars" viewBox="0 0 96 64" aria-hidden="true">${months.map((x, k) => { const h = Math.max(6, Math.round(46 * x.net / top)); return `<rect x="${6 + k * 31}" y="${48 - h}" width="22" height="${h}" rx="7" class="${k === 2 ? 'on' : ''}"/><text x="${17 + k * 31}" y="62">${fr(x.x + '-15', { month: 'narrow' })}</text>`; }).join('')}</svg>` : '';
+    const monday = L.mondayOf(t);
+    const week = [0, 1, 2, 3, 4].map(n => L.addDays(monday, n)).map(d => `<i class="p${S.paniers[d] ?? 'x'} ${d === t ? 'now' : ''}"><em>${fr(d, { weekday: 'narrow' })}</em></i>`).join('');
+    const p = S.paniers[t], f = ficheDuJour(), read = (S.lues || []).length;
+    const chips = leftDays().map(x => `<span class="chip ${x.tone}">${x.left} ${x.tone === 'green' ? 'congés' : 'RTT'}</span>`).join('');
+    const go = (id, cls, label, body) => `<button class="tile3 ${cls}" data-act="tab" data-id="${id}" aria-label="${label}">${body}</button>`;
+    const head = (ic, label) => `<span class="cap3"><span class="pico">${icon(ic)}</span>${label}</span>`;
+    return `<div class="home3">
+      <section class="sky">${SCENE}<p class="cap">${fr(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p><h2>${hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour'}</h2></section>
+      ${go('budget', 'pay wide', 'Budget', `${head('budget', 'Budget de ' + fr(m + '-15', { month: 'long' }))}<span class="figure" data-k="sal">${now ? eur(now) : 'Profil à importer'}</span><span class="sub3">Il reste <span data-k="sal">${eur(left)}</span></span>${bars ? `<span data-k="sal">${bars}</span>` : ''}`)}
+      ${go('today', 'day', 'Jour', `${head('today', 'Jour')}<span class="big3">${p === undefined ? 'Repas à noter' : p === '0' ? 'Pas de repas' : p === '66' ? 'PO' : 'Aude'}</span><span class="week3">${week}</span><span class="sub3">${hrs(L.overtimeTotals(S.overtime.filter(x => x.date.startsWith(m))).done)} sup ce mois</span>`)}
+      ${go('plan', 'cal', 'Planning', `${head('plan', 'Planning')}${next ? `<span class="leaf"><b>${+next.date.slice(8)}</b><em>${fr(next.date, { month: 'short' })}</em></span><span class="sub3 clip">${esc(next.title || TYPES[next.type])}</span>` : '<span class="big3">Rien de prévu</span>'}<span class="chips">${chips}</span>`)}
+      ${go('notes', 'read wide', 'Fiches', `${head('notes', f === null ? 'Fiches' : 'La fiche du jour')}<span class="big3 clip">${f === null ? 'Repos aujourd’hui' : FICHES[f].titre}</span><span class="meter"><progress max="${FICHES.length}" value="${read}"></progress><small>${read} sur ${FICHES.length} lues</small></span>`)}
+    </div>`;
+  },
   today() {
     const t = today(), now = new Date().toTimeString().slice(0, 5), p = S.paniers[day];
     const miss = missingDays().filter(d => d !== day), workday = L.isWorkday(t, S.events);
@@ -220,12 +277,12 @@ const views = {
     const soon = L.expand(S.events, t, L.addDays(t, 7)).slice(0, 5);
     return `<section class="hero"><div class="weeknav">${btn('pick', L.addDays(day, -7), '‹')}<span>${fr(day, { weekday: 'long', day: 'numeric', month: 'long' })}</span>${btn('pick', L.addDays(day, 7), '›')}</div>
       <div class="week">${week}</div>
-      <h3>${p === undefined ? 'Quel repas pour ce jour ?' : p === '0' ? 'Pas de repas ce jour' : 'Repas noté dans le ' + p}</h3>
-      <div class="choices">${choice('66', '66', eur(+S.settings.p66 || 0))}${choice('11', '11', eur(+S.settings.p11 || 0))}${choice('0', 'Aucun', 'pas de repas')}</div></section>
+      <h3>${p === undefined ? 'Quel repas pour ce jour ?' : p === '0' ? 'Pas de repas ce jour' : 'Repas noté : ' + (p === '66' ? 'PO' : 'Aude')}</h3>
+      <div class="choices">${choice('66', 'PO', `<span data-k="sal">${eur(+S.settings.p66 || 0)}</span>`)}${choice('11', 'Aude', `<span data-k="sal">${eur(+S.settings.p11 || 0)}</span>`)}${choice('0', 'Aucun', 'pas de repas')}</div></section>
       ${alerts}
       ${ficheDuJour() === null ? '' : block('Ma fiche du jour', ficheItem(ficheDuJour()))}
       ${miss.length ? `<section class="notice">${miss.length} jour(s) à compléter ${btn('pick', miss[miss.length - 1], 'Compléter')}</section>` : ''}
-      <div class="stats"><div class="stat sun"><b>${n66 + n11}</b><span>repas ce mois</span><small>${n66} en 66, ${n11} en 11</small></div>
+      <div class="stats"><div class="stat sun"><b>${n66 + n11}</b><span>repas ce mois</span><small>${n66} PO, ${n11} Aude</small></div>
       <div class="stat blue"><b>${L.overtimeTotals(S.overtime.filter(x => x.date.startsWith(m))).done.toLocaleString('fr-FR')} h</b><span>sup ce mois</span></div></div>
       ${block('Heures sup', [...S.overtime].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3).map(x => item('edit-overtime', x.id, `${String(x.h).replace('.', ',')} h`, fr(x.date), '', 'blue')).join('') || empty('Notez vos heures dès que vous les faites.'), btn('edit-overtime', '', '+ Ajouter', 'add'))}
       ${block('Cette semaine', soon.map(eventItem).join('') || empty('Rien de prévu.'), btn('edit-events', '', '+ Ajouter', 'add'))}`;
@@ -247,7 +304,7 @@ const views = {
     return `<section class="calcard">${head()}<div class="cal">${cells}</div></section>
       <section><div class="title"><h2 class="cap">${fr(sel, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div>${h[sel] ? `<p class="empty">${h[sel]}</p>` : ''}
       <div class="quick">${quick('conge', 'Congé')}${quick('rtt', 'RTT')}${quick('maladie', 'Maladie')}</div>
-      <button class="wide ${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? 'main' : ''}" data-act="astreinte">${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? `Semaine d’astreinte, environ ${eur(astValue(L.mondayOf(sel)))}` : 'Je suis d’astreinte cette semaine'}</button>
+      <button class="wide ${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? 'main' : ''}" data-act="astreinte" data-k="sal">${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? `Semaine d’astreinte, environ ${eur(astValue(L.mondayOf(sel)))}` : 'Je suis d’astreinte cette semaine'}</button>
       ${btn('new-off', sel, 'Poser des heures', 'wide')}
       ${dayList.filter(e => !L.ABSENCES.includes(e.type)).map(eventItem).join('')}
       ${btn('new-ev', sel, '+ Rendez-vous ou formation', 'wide add')}</section>
@@ -258,16 +315,16 @@ const views = {
   },
   budget() {
     const toggle = `<div class="toggle three">${[['budget', 'Résumé'], ['fixes', 'Prélèvements'], ['paie', 'Paie']].map(([k, l]) => btn('sub', k, l, sub === k ? 'on' : '')).join('')}</div>`;
-    if (sub === 'paie') return toggle + head() + payView();
+    if (sub === 'paie') return toggle + head() + `<div data-k="sal">${payView()}</div>`;
     const b = L.budget(S.money, month), list = S.money.filter(x => L.inMonth(x, month));
     const sum = k => L.round2(b.actual[k] + b.planned[k]), out = sum('out'), saved = sum('save'), entered = sum('in');
     const income = incomeOf(month).value;
     if (sub === 'fixes') return toggle + head() + debits(income);
     const left = L.round2(income - out - saved);
-    return toggle + head() + `<section class="hero"><p>Il vous reste</p><div class="huge">${eur(left)}</div>${entered ? '' : income ? '<p class="fine">Calculé avec votre paie estimée.</p>' : '<p class="fine">Ajoutez votre revenu pour commencer.</p>'}
-      <div class="trio">${[['Revenus', income], ['Dépenses', out], ['Épargne', saved]].map(([n, v]) => `<div><span>${n}</span><b>${eur(v)}</b></div>`).join('')}</div></section>
+    return toggle + head() + `<section class="hero"><p>Il vous reste</p><div class="huge" data-k="sal">${eur(left)}</div>${entered ? '' : income ? '<p class="fine">Calculé avec votre paie estimée.</p>' : '<p class="fine">Ajoutez votre revenu pour commencer.</p>'}
+      <div class="trio">${[['Revenus', income], ['Dépenses', out], ['Épargne', saved]].map(([n, v]) => `<div${n === 'Revenus' ? ' data-k="sal"' : ''}><span>${n}</span><b>${eur(v)}</b></div>`).join('')}</div></section>
       ${income ? advice(income, out, saved) : ''}
-      ${block('Autres opérations', list.filter(x => !(x.kind === 'out' && x.rec)).map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), [x.rec ? 'Chaque mois' : fr(x.date), x.status === 'planned' && !x.rec ? 'prévu' : '', x.share !== '' && +x.share !== 100 ? `ma part ${esc(x.share)} %` : ''].filter(Boolean).join(', '), (x.kind === 'in' ? '+ ' : '− ') + eur(L.share(x) / 100), { in: 'green', out: 'coral', save: 'violet' }[x.kind])).join('') || empty('Ajoutez un revenu ou une dépense.'), btn('edit-money', '', '+ Ajouter', 'add'))}
+      ${block('Autres opérations', list.filter(x => !(x.kind === 'out' && x.rec)).map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), [x.rec ? 'Chaque mois' : fr(x.date), x.status === 'planned' && !x.rec ? 'prévu' : '', x.share !== '' && +x.share !== 100 ? `ma part ${esc(x.share)} %` : ''].filter(Boolean).join(', '), `<span${x.kind === 'in' ? ' data-k="sal"' : ''}>${(x.kind === 'in' ? '+ ' : '− ') + eur(L.share(x) / 100)}</span>`, { in: 'green', out: 'coral', save: 'violet' }[x.kind])).join('') || empty('Ajoutez un revenu ou une dépense.'), btn('edit-money', '', '+ Ajouter', 'add'))}
       ${block('Objectifs', S.goals.map(g => item('edit-goals', g.id, esc(g.label), `<progress max="${+g.target}" value="${+g.saved || 0}"></progress>`, `${eur(+g.saved || 0)} / ${eur(+g.target)}`, 'violet')).join('') || empty('Fixez un objectif d’épargne.'), btn('edit-goals', '', '+ Ajouter', 'add'))}`;
   },
   notes() {
@@ -290,20 +347,35 @@ function noteList() {
     .map(n => `<section class="note">${item('edit-notes', n.id, (n.fav ? '★ ' : '') + esc(n.title), esc([n.folder, n.text].filter(Boolean).join(', ').slice(0, 120)), '', 'sun')}${n.file ? btn('open', n.file, 'Ouvrir ' + esc(n.fileName), 'add') : ''}</section>`).join('') || empty('Vos notes, photos et PDF arrivent ici.');
 }
 
+let shown;
 function render() {
   if (S.settings.theme) document.documentElement.dataset.theme = S.settings.theme; else delete document.documentElement.dataset.theme;
   $('#title').textContent = tab === 'today' && day === today() ? 'Aujourd’hui' : tab === 'today' ? 'Ma journée' : TABS[tab];
   $('#gear').innerHTML = icon('gear');
+  const s = S.settings, root = document.documentElement.classList;
+  root.toggle('hide-sal', !!s.hideSal); root.toggle('hide-exp', !!s.hideExp); root.toggle('hide-all', !!s.hideAll);
+  $('#eye').innerHTML = icon(s.hideAll ? 'eyeoff' : 'eye');
+  $('#eye').setAttribute('aria-label', s.hideAll ? 'Afficher les sommes' : 'Flouter toutes les sommes');
+  $('#eye').setAttribute('aria-pressed', !!s.hideAll);
   const black = S.settings.theme === 'dark';
   $('#theme').innerHTML = icon(black ? 'today' : 'moon');
   $('#theme').setAttribute('aria-label', black ? 'Passer en thème blanc' : 'Passer en thème nuit');
   $('#view').innerHTML = views[tab]();
+  document.body.dataset.tab = tab;
+  if (tab === 'home' && shown !== 'home') $('.home3').classList.add('enter');
+  shown = tab;
   $('#nav').innerHTML = Object.entries(TABS).map(([k, v]) => `<button data-act="tab" data-id="${k}" class="${k === tab ? 'on' : ''}">${icon(k)}<span>${k === 'today' ? 'Jour' : v}</span></button>`).join('');
 }
 
 /* formulaires */
 const FORMS = {
-  pay: ['Éléments du mois', x => '<div class="two">' + [['Salaire de base', 'base'], ['Heures sup payées (h)', 'hsHours'], ['Taux horaire majoré', 'hsRate'], ['ICFS', 'icfs'], ['Autres éléments bruts', 'other'], ['Avantage énergie', 'energy'], ['Avantage en nature', 'benefit'], ['Indemnités non soumises', 'refunds'], ['Taux d’impôt (%)', 'pas']].map(([l, n]) => field(l, n, 'number', x[n], 'step="0.001" inputmode="decimal"')).join('') + '</div><h2>Montants du bulletin</h2><div class="two">' + PAY_ROWS.map(([l, k]) => field(l, 'real_' + k, 'number', x.realLines?.[k], 'step="0.01" inputmode="decimal"')).join('') + '</div>'],
+  pay: ['Ajuster le mois', x => {
+    const rows = list => list.map(([l, n, v]) => `<label class="row"><span>${l}</span><input name="${n}" type="number" step="any" inputmode="decimal" value="${esc(v)}"></label>`).join('');
+    const group = (title, list) => `<fieldset><legend>${title}</legend>${rows(list.map(([l, n]) => [l, n, n.startsWith('real_') ? x.realLines?.[n.slice(5)] : x[n]]))}</fieldset>`;
+    return group('Salaire (€)', [['Salaire de base', 'base'], ['Gratification', 'grat'], ['ICFS', 'icfs']]) + group('Heures sup', [['Heures payées', 'hsHours'], ['Taux majoré (€)', 'hsRate']])
+      + group('Autres (€)', [['Autres bruts', 'other'], ['Énergie', 'energy'], ['Avantage en nature', 'benefit'], ['Frais non soumis', 'refunds']]) + group('Impôt', [['Taux (%)', 'pas']])
+      + group('Mon vrai bulletin (€)', PAY_ROWS.map(([l, k]) => [l, 'real_' + k]));
+  }],
   overtime: ['Heures sup', x => `<div class="stepper"><button type="button" data-act="step" data-id="-0.5" aria-label="Moins">−</button><label><input name="h" type="number" inputmode="decimal" min="0.25" step="0.25" value="${esc(x.h || 1)}" required aria-label="Nombre d’heures"> h</label><button type="button" data-act="step" data-id="0.5" aria-label="Plus">+</button></div>` + field('Jour', 'date', 'date', x.date || today(), 'required')],
   off: ['Poser des heures', x => `<div class="stepper"><button type="button" data-act="step" data-id="-0.5" aria-label="Moins">−</button><label><input name="h" type="number" inputmode="decimal" min="0.25" step="0.25" value="${esc(x.h || 1)}" required aria-label="Nombre d’heures"> h</label><button type="button" data-act="step" data-id="0.5" aria-label="Plus">+</button></div>` + field('Jour', 'date', 'date', x.date || today(), 'required') + field('À partir de (facultatif)', 'start', 'time', x.start) + field('Motif (facultatif)', 'title', 'text', x.title)],
   events: ['Planning', x => select('Type', 'type', TYPES, x.type || 'perso') + field('Titre', 'title', 'text', x.title) + field('Jour', 'date', 'date', x.date || today(), 'required') + field('Heure', 'start', 'time', x.start) + `<details${x.end || x.stop || x.repeat ? ' open' : ''}><summary>Plus d’options</summary><div class="two">` + field('Jusqu’au', 'end', 'date', x.end) + field('Heure de fin', 'stop', 'time', x.stop) + select('Répétition', 'repeat', { '': 'Aucune', w: 'Chaque semaine', '2w': 'Toutes les 2 semaines', m: 'Chaque mois', y: 'Chaque année' }, x.repeat) + field('Répéter jusqu’au', 'until', 'date', x.until) + '</div></details>'],
@@ -312,7 +384,7 @@ const FORMS = {
   notes: ['Note', x => field('Titre', 'title', 'text', x.title, 'required') + field('Poste source ou sujet', 'folder', 'text', x.folder) + `<label>Texte (pour dicter, touchez le micro du clavier)<textarea name="text" rows="6">${esc(x.text)}</textarea></label><label>Photo ou PDF<input type="file" name="upload" accept="image/*,application/pdf"></label><label><input type="checkbox" name="fav"${x.fav ? ' checked' : ''}>Favori</label>`],
   career: ['Situation salariale', x => field('Date d’effet', 'date', 'date', x.date, 'required') + '<div class="two">' + field('NR', 'nr', 'text', x.nr) + field('GF', 'gf', 'text', x.gf) + field('Échelon', 'echelon', 'text', x.echelon) + field('Salaire de base mensuel (€)', 'base', 'number', x.base, 'step="0.01"') + field('Taux horaire (€)', 'th', 'number', x.th, 'step="0.01"') + field('Majoration résidentielle (%)', 'mr', 'number', x.mr, 'step="0.1"') + field('Temps de travail (%)', 'rate', 'number', x.rate, 'min="0" max="100"') + '</div>' + field('Commentaire', 'note', 'text', x.note)]
 };
-function dialog(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d.showModal(); }
+function dialog(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d.showModal(); if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) document.activeElement.blur(); }
 function form(kind, item) {
   if (kind === 'events' && item.type === 'heures') kind = 'off';
   const [title, body] = FORMS[kind], list = kind === 'off' ? 'events' : kind;
@@ -329,7 +401,7 @@ function settings(page) {
   if (page === 'profil') return sheet('Mon profil', group('Fichier de profil', '<label>Importer mon profil<input type="file" data-change="profile" accept=".json,application/json"></label>')
     + group('Ma situation salariale', [...S.career].sort((a, b) => b.date.localeCompare(a.date)).map(c => item('edit-career', c.id, 'Depuis le ' + fr(c.date, { day: 'numeric', month: 'long', year: 'numeric' }), esc(`NR ${c.nr || '?'}, GF ${c.gf || '?'}, échelon ${c.echelon || '?'}`), '', 'blue')).join('') + btn('edit-career', '', '+ Ajouter', 'add')));
   if (page === 'rappels') return formPage('Rappels', group('Heures des rappels', two(field('Repas', 'panierTime', 'time', s.panierTime, 'required') + field('Heures sup', 'hoursTime', 'time', s.hoursTime, 'required') + field('Fiche du jour', 'ficheTime', 'time', s.ficheTime))) + group('Suivi', field('Suivre les jours depuis le', 'start', 'date', S.start, 'required')));
-  if (page === 'travail') return formPage('Repas, congés et RTT', group('Repas', two(field('Repas 66 (€)', 'p66', 'number', s.p66, 'step="0.01"') + field('Repas 11 (€)', 'p11', 'number', s.p11, 'step="0.01"') + field('Part soumise par repas (€)', 'meal613', 'number', s.meal613, 'step="0.01"')))
+  if (page === 'travail') return formPage('Repas, congés et RTT', group('Repas', two(field('Repas PO (€)', 'p66', 'number', s.p66, 'step="0.01"') + field('Repas Aude (€)', 'p11', 'number', s.p11, 'step="0.01"') + field('Part soumise par repas (€)', 'meal613', 'number', s.meal613, 'step="0.01"')))
     + group('Astreinte', field('Montant réel par semaine (€)', 'astreinte', 'number', s.astreinte, 'step="0.01" placeholder="Calcul automatique"') + '<p class="empty">Vide : calcul selon la circulaire Pers. 530. Les heures d’intervention se notent en heures sup.</p>')
     + group('Congés', two(field('Jours par période', 'cpQuota', 'number', s.cpQuota) + field('Déjà pris', 'cpUsed', 'number', s.cpUsed, 'step="0.5"')))
     + group('RTT', two(field('Par cycle de 8 semaines', 'rttQuota', 'number', s.rttQuota) + field('Déjà pris sur ce cycle', 'rttUsed', 'number', s.rttUsed, 'step="0.5"')) + field('Premier jour d’un cycle', 'cycleStart', 'date', s.cycleStart)));
@@ -340,6 +412,7 @@ function settings(page) {
   const look = [['', 'today', 'Blanc'], ['dark', 'moon', 'Nuit']].map(([v, ic, l]) => `<button data-act="look" data-id="${v}" class="${(s.theme === 'dark') === (v === 'dark') ? 'on' : ''}">${icon(ic)}<span>${l}</span></button>`).join('');
   dialog(`<div class="shead"><h2>Réglages</h2>${btn('close', '', 'Fermer', 'back')}</div>
     <div class="look">${look}</div>
+    <div class="slist masks">${[['hideSal', 'Flouter le salaire', 'Paie, revenus et reste'], ['hideExp', 'Flouter les dépenses', 'Dépenses, épargne et objectifs'], ['hideAll', 'Flouter toutes les sommes', 'Tout ce qui est en euros']].map(([k, t, d]) => `<button class="srow" data-act="mask" data-id="${k}" aria-pressed="${!!s[k]}"><span><b>${t}</b><small>${d}</small></span><i class="switch"></i></button>`).join('')}</div>
     <div class="slist">${row('profil', 'notes', 'Mon profil', career ? esc(`GF ${career.gf || '?'}, NR ${career.nr || '?'}`) : 'À importer')}
     ${row('rappels', 'today', 'Rappels', esc(`Repas ${s.panierTime}, fiche ${s.ficheTime}`))}
     ${row('travail', 'plan', 'Repas, congés et RTT', esc([s.cpQuota && s.cpQuota + ' congés', s.rttQuota && s.rttQuota + ' RTT par cycle'].filter(Boolean).join(', ') || 'Montants et compteurs'))}
@@ -397,7 +470,7 @@ async function restore(file) {
 document.addEventListener('click', async e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const { act, id } = b.dataset, [verb, list] = act.split('-');
-  if (act === 'tab') { tab = id; render(); scrollTo(0, 0); }
+  if (act === 'tab') { tab = id; if (id === 'home') day = today(); render(); scrollTo(0, 0); }
   else if (act === 'settings') settings();
   else if (act === 'spage') { settings(id); $('#dlg').scrollTop = 0; }
   else if (act === 'look') { S.settings.theme = id; commit().then(() => settings()); }
@@ -415,6 +488,9 @@ document.addEventListener('click', async e => {
     else S.events.push({ id: uid(), type: 'astreinte', title: '', date: mon, end: L.addDays(mon, 6) });
     commit();
   }
+  else if (act === 'gomonth') { month = id; render(); scrollTo(0, 0); }
+  else if (act === 'go') { const [to, part] = id.split(':'); tab = to; if (part) sub = part; day = today(); month = today().slice(0, 7); render(); scrollTo(0, 0); }
+  else if (act === 'mask') { S.settings[id] = !S.settings[id]; const top = $('#dlg').scrollTop; commit().then(() => { if ($('#dlg').open) { settings(); $('#dlg').scrollTop = top; } }); }
   else if (act === 'theme') { S.settings.theme = S.settings.theme === 'dark' ? '' : 'dark'; commit(); }
   else if (act === 'fcat') { fcat = id; render(); }
   else if (act === 'rappel') rappelFiches();
@@ -436,7 +512,7 @@ document.addEventListener('click', async e => {
   }
   else if (act === 'ics') ics();
   else if (act === 'backup') backup();
-  else if (act === 'csv') share('ene10.csv', 'text/csv', '\ufeffDate;Panier;Effectuées;Déclarées;Payées;Récupérées\n' + [...new Set([...Object.keys(S.paniers), ...S.overtime.map(o => o.date)])].sort().map(d => { const o = L.overtimeTotals(S.overtime.filter(x => x.date === d)); return [d, S.paniers[d] === undefined ? '' : S.paniers[d] === '0' ? 'aucun' : S.paniers[d], o.done, o.declared, o.paid, o.recovered].join(';'); }).join('\n'));
+  else if (act === 'csv') share('ene10.csv', 'text/csv', '\ufeffDate;Panier;Effectuées;Déclarées;Payées;Récupérées\n' + [...new Set([...Object.keys(S.paniers), ...S.overtime.map(o => o.date)])].sort().map(d => { const o = L.overtimeTotals(S.overtime.filter(x => x.date === d)); return [d, S.paniers[d] === undefined ? '' : S.paniers[d] === '0' ? 'aucun' : S.paniers[d] === '66' ? 'PO' : 'Aude', o.done, o.declared, o.paid, o.recovered].join(';'); }).join('\n'));
   else if (act === 'open') { const f = await req(store('files').get(id)); if (!f) return toast('Fichier introuvable.'); urls.forEach(URL.revokeObjectURL); const u = URL.createObjectURL(f); urls = [u]; dialog((f.type.startsWith('image/') ? `<img src="${u}" alt="Pièce jointe">` : '<p>Document PDF</p>') + `<p><button data-act="share" data-id="${esc(id)}">Partager ou ouvrir</button> <button data-act="close">Fermer</button></p>`); }
   else if (act === 'share') { const f = await req(store('files').get(id)), n = S.notes.find(x => x.file === id); share(n?.fileName || 'document', f.type, f); }
   else if (verb === 'edit') form(list, S[list].find(x => x.id === id) || {});
