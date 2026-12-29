@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ENE10">
+<title>ENE10</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" class="logo" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#1423dc" stroke="none"/><path d="M177 112H87v100h90M87 162h70M211 212V112l90 100V112M425 112h-90v100h90M335 162h70" stroke="#fff"/><path d="M160 294l42-32v150" stroke="#97c11f"/><rect x="252" y="262" width="100" height="150" rx="50" stroke="#97c11f"/></svg><b>ENE<i>10</i></b></div><button id="theme" data-act="theme"></button><button id="gear" data-act="settings" aria-label="Réglages"></button><h1 id="title">Aujourd’hui</h1></header>
+<main id="view"></main>
+<nav id="nav"></nav>
+<dialog id="dlg"></dialog>
+<div id="msg" role="status" hidden></div>
+<script src="logic.js"></script>
+<script src="paie.js"></script>
+<script src="fiches.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
