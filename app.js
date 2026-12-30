@@ -7,9 +7,16 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const TABS = { home: 'Accueil', today: 'Aujourd’hui', plan: 'Planning', budget: 'Budget', notes: 'Fiches' };
 const TYPES = { rtt: 'RTT', conge: 'Congé', maladie: 'Maladie', perso: 'Rendez-vous perso', pro: 'Rendez-vous pro', formation: 'Formation', heures: 'Heures posées', astreinte: 'Astreinte', todo: 'À faire' };
 /* budget maximum conseillé par poste, en % de la paie, pour une épargne de 20 % */
-const CATS = { loyer: ['Loyer', 28], courses: ['Courses', 14], resto: ['Restaurant à deux', 5], voiture: ['Voiture', 9], assvoiture: ['Assurance voiture', 4], elec: ['Électricité', 4], eau: ['Eau', 1.5], internet: ['Internet', 1.5], tel: ['Téléphone', 1], croquettes: ['Nourriture du chien', 4], asschien: ['Assurance chien', 2], autre: ['Autre', 6] };
-const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, hideSal: false, hideExp: false, hideAll: false, astreinte: '', ficheTime: '07:40', summaryTime: '07:00', relayUrl: '', relayCode: '', pushOn: false, pushHide: false, cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
-let S = blank(), db, tab = 'home', day = today(), month = today().slice(0, 7), query = '', favOnly = false, urls = [], sub = 'budget', sel = today(), noteTab = 'fiche', fiche = null, fcat = '', fq = '';
+const CATS = { loyer: ['Loyer', 28], courses: ['Courses', 14], resto: ['Restaurant à deux', 5], voiture: ['Voiture', 9], assvoiture: ['Assurance voiture', 4], elec: ['Électricité', 4], eau: ['Eau', 1.5], internet: ['Internet', 1.5], tel: ['Téléphone', 1], croquettes: ['Nourriture du chien', 4], asschien: ['Assurance chien', 2], mutuelle: ['Mutuelle', 2], abos: ['Abonnements', 5], sortie: ['Sorties', 6], loisir: ['Loisirs', 5], cadeau: ['Cadeaux', 3], autre: ['Imprévus et carburant', 6] };
+/* partage conseillé de ce qui reste après les prélèvements et l'épargne (total 100 %) */
+const PLAN = { courses: 40, resto: 12, sortie: 12, loisir: 10, cadeau: 6, autre: 20 };
+const fixedOf = m => L.round2(S.money.filter(x => x.kind === 'out' && x.rec && L.inMonth(x, m)).reduce((a, x) => a + L.share(x), 0) / 100);
+function planOf(income, m) {
+  const fixed = fixedOf(m), save = Math.max(0, Math.min(L.round2(income * saveRate() / 100), L.round2(income - fixed))), free = Math.max(0, L.round2(income - fixed - save));
+  return { income, fixed, save, free, parts: Object.fromEntries(Object.entries(PLAN).map(([k, p]) => [k, Math.floor(free * p / 100)])) };
+}
+const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], modeles: [], visites: [], settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, hideSal: false, hideExp: false, hideAll: false, astreinte: '', ficheTime: '07:40', summaryTime: '07:00', relayUrl: '', relayCode: '', pushOn: false, pushHide: false, cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
+let S = blank(), db, tab = 'home', day = today(), month = today().slice(0, 7), query = '', favOnly = false, urls = [], sub = 'budget', sel = today(), noteTab = 'fiche', shelf = '', fiche = null, fcat = '', fq = '';
 const upgrade = s => { const b = blank(); return { ...b, ...s, settings: { ...b.settings, ...s.settings } }; };
 
 /* stockage local : IndexedDB */
@@ -178,12 +185,30 @@ function incomeOf(m) {
   const b = L.budget(S.money, m), entered = L.round2(b.actual.in + b.planned.in);
   if (entered) return { value: entered, pay: false };
   const i = payInputs(m);
-  return { value: i ? computePay(i).net : 0, pay: !!i };
+  const value = i ? computePay(i).net : 0;
+  /* un mois à venir n'a pas encore ses paniers : on part du salaire habituel */
+  const usual = i && !isReal(i) && m > today().slice(0, 7) && !mealCount(prev(m)) ? usualNet() : 0;
+  return { value: Math.max(value, usual), pay: !!i, usual: usual > value };
+}
+/* net du milieu de tes vrais bulletins, sans intéressement */
+function usualNet() {
+  const list = S.pay.filter(isReal).map(i => Paie.compute({ ...i, grat: 0, astreinte: '' }).net).sort((a, b) => a - b);
+  return list.length ? list[Math.floor(list.length / 2)] : 0;
 }
 const saveRate = () => Math.min(80, Math.max(0, +S.settings.saveRate || 0));
-function limitOf(cat, income) {
+function limitOf(cat, income, m = month) {
   const own = S.settings.limits[cat];
-  return own !== undefined && own !== '' ? +own : Math.round(income * CATS[cat][1] / 100 * (100 - saveRate()) / 80);
+  if (own !== undefined && own !== '') return +own;
+  const debit = L.round2(S.money.filter(x => x.kind === 'out' && x.rec && catOf(x) === cat && L.inMonth(x, m)).reduce((a, x) => a + L.share(x), 0) / 100);
+  if (cat in PLAN) return planOf(income, m).parts[cat] + debit;
+  return debit || Math.round(income * CATS[cat][1] / 100 * (100 - saveRate()) / 80);
+}
+/* le mois conseillé et les six mois à venir */
+function monthPlan(income) {
+  const p = planOf(income, month), row = (n, v, hint) => line(n, hint, `<span data-k="sal">${v}</span>`);
+  const next = [0, 1, 2, 3, 4, 5].map(n => { const [y, m] = month.split('-').map(Number), k = L.iso(new Date(y, m - 1 + n, 1, 12)).slice(0, 7), q = planOf(incomeOf(k).value, k); return { k, q }; }).filter(x => x.q.income);
+  return block('Mon mois conseillé', `<div class="sum">${row('Salaire', eur(p.income), 'Net du mois')}${line('Prélèvements', 'Chaque mois', eur(p.fixed))}${row('Je peux utiliser', eur(L.round2(p.income - p.fixed)), 'Salaire moins prélèvements')}${row('À économiser', eur(p.save), saveRate() + ' % du salaire')}${Object.entries(p.parts).map(([k, v]) => row(CATS[k][0], eur(v), 'Maximum conseillé')).join('')}</div>`)
+    + block('Les mois à venir', `<div class="sum">${next.map(x => line(fr(x.k + '-15', { month: 'long', year: 'numeric' }), `Prélèvements ${eur(x.q.fixed)}, à économiser <span data-k="sal">${eur(x.q.save)}</span>`, `<span data-k="sal">${eur(L.round2(x.q.income - x.q.fixed))}</span>`)).join('')}</div><p class="empty">À droite : ce qui reste après les prélèvements.</p>`);
 }
 const catOf = x => CATS[x.cat] ? x.cat : 'autre';
 const spentOn = (cat, m, except) => L.round2(S.money.filter(x => x.kind === 'out' && x.id !== except && catOf(x) === cat && L.inMonth(x, m)).reduce((a, x) => a + L.share(x), 0) / 100);
@@ -191,7 +216,7 @@ const spentOn = (cat, m, except) => L.round2(S.money.filter(x => x.kind === 'out
 function warning(data, id) {
   if (data.kind !== 'out' || !(+data.amount > 0) || !data.date) return '';
   const m = data.date.slice(0, 7), income = incomeOf(m).value; if (!income) return '';
-  const mine = L.share(data) / 100, cat = catOf(data), max = limitOf(cat, income), total = L.round2(spentOn(cat, m, id) + mine);
+  const mine = L.share(data) / 100, cat = catOf(data), max = limitOf(cat, income, m), total = L.round2(spentOn(cat, m, id) + mine);
   const b = L.budget(S.money.filter(x => x.id !== id), m), left = L.round2(income - b.actual.out - b.planned.out - b.actual.save - b.planned.save - mine);
   if (left < 0) return `Attention, dépense pas recommandée : vous seriez dans le rouge de ${eur(-left)}.`;
   if (total > max) return `Attention, dépense pas recommandée : ${CATS[cat][0]} dépasserait le budget de ${eur(L.round2(total - max))}.`;
@@ -202,7 +227,7 @@ function advice(income, out, saved) {
   const current = month === today().slice(0, 7), now = new Date(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
   const gauge = (label, value, goal, text, bad) => `<div class="gauge ${bad ? 'bad' : ''}"><div><span>${label}</span><b>${eur(value)} <small>/ <span data-k="sal">${eur(goal)}</span></small></b></div><progress max="${goal || 1}" value="${Math.max(0, Math.min(value, goal))}"></progress><small data-k="sal">${text}</small></div>`;
   const envelopes = Object.entries(CATS).map(([k, [name]]) => {
-    const spent = spentOn(k, month), max = limitOf(k, income), over = spent > max;
+    const spent = spentOn(k, month), max = limitOf(k, income, month), over = spent > max;
     return `<button class="env ${over ? 'over' : ''}" data-act="new-exp" data-id="${k}"><span><b>${name}</b><em>${eur(spent)} / <span data-k="sal">${eur(max)}</span></em></span><progress max="${max || 1}" value="${Math.min(spent, max)}"></progress>${over ? `<small>Attention : ${eur(L.round2(spent - max))} au-dessus</small>` : ''}</button>`;
   }).join('');
   return `<section><div class="title"><h2>Bien gérer ce mois</h2></div>
@@ -356,17 +381,25 @@ const views = {
     const income = incomeOf(month).value;
     if (sub === 'fixes') return toggle + head() + debits(income);
     const left = L.round2(income - out - saved);
-    return toggle + head() + `<section class="hero"><p>Il vous reste</p><div class="huge" data-k="sal">${eur(left)}</div>${entered ? '' : income ? '<p class="fine">Calculé avec votre paie estimée.</p>' : '<p class="fine">Ajoutez votre revenu pour commencer.</p>'}
+    return toggle + head() + `<section class="hero"><p>Il vous reste</p><div class="huge" data-k="sal">${eur(left)}</div>${entered ? '' : income ? `<p class="fine">Calculé avec votre ${incomeOf(month).usual ? 'salaire habituel' : 'paie estimée'}.</p>` : '<p class="fine">Ajoutez votre revenu pour commencer.</p>'}
       <div class="trio">${[['Revenus', income], ['Dépenses', out], ['Épargne', saved]].map(([n, v]) => `<div${n === 'Revenus' ? ' data-k="sal"' : ''}><span>${n}</span><b>${eur(v)}</b></div>`).join('')}</div></section>
-      ${income ? advice(income, out, saved) : ''}
+      ${income ? monthPlan(income) + advice(income, out, saved) : ''}
       ${block('Autres opérations', list.filter(x => !(x.kind === 'out' && x.rec)).map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), [x.rec ? 'Chaque mois' : fr(x.date), x.status === 'planned' && !x.rec ? 'prévu' : '', x.share !== '' && +x.share !== 100 ? `ma part ${esc(x.share)} %` : ''].filter(Boolean).join(', '), `<span${x.kind === 'in' ? ' data-k="sal"' : ''}>${(x.kind === 'in' ? '+ ' : '− ') + eur(L.share(x) / 100)}</span>`, { in: 'green', out: 'coral', save: 'violet' }[x.kind])).join('') || empty('Ajoutez un revenu ou une dépense.'), btn('edit-money', '', '+ Ajouter', 'add'))}
       ${block('Objectifs', S.goals.map(g => item('edit-goals', g.id, esc(g.label), `<progress max="${+g.target}" value="${+g.saved || 0}"></progress>`, `${eur(+g.saved || 0)} / ${eur(+g.target)}`, 'violet')).join('') || empty('Fixez un objectif d’épargne.'), btn('edit-goals', '', '+ Ajouter', 'add'))}`;
   },
   notes() {
     const toggle = `<div class="toggle">${[['fiche', 'Fiches'], ['notes', 'Mes notes']].map(([k, l]) => btn('ntab', k, l, noteTab === k ? 'on' : '')).join('')}</div>`;
+    if (noteTab === 'fiche' && !shelf) {
+      const i = ficheDuJour(), door = (id, title, hint, tone) => `<button class="shelf ${tone}" data-act="shelf" data-id="${id}"><span class="pico">${icon('notes')}</span><span><b>${title}</b><small>${hint}</small></span></button>`;
+      return toggle + door('appr', 'Apprentissage', `${FICHES.length} fiches, ${(S.lues || []).length} lues`, 'blue') + door('visite', 'Visite de poste', S.visites.length ? S.visites.length + ' visite(s)' : 'Mes documents de visite', 'green')
+        + block('Fiche du jour', i === null ? empty('Pas de fiche aujourd’hui : jour non travaillé.') : ficheItem(i));
+    }
+    const back = `<button class="back" data-act="shelf" data-id="">‹ Mes dossiers</button>`;
+    if (noteTab === 'fiche' && shelf === 'visite') return toggle + back + visitList();
+    if (noteTab === 'fiche' && shelf.startsWith('v:')) return visitForm(shelf.slice(2));
     if (noteTab === 'fiche') {
       const i = ficheDuJour(), h = (S.settings.ficheTime || '07:40').replace(':', ' h ');
-      return toggle + `<input class="search" type="search" placeholder="Chercher : Buchholz, PWH, RPN…" aria-label="Chercher dans les fiches" value="${esc(fq)}" data-input="fq">
+      return toggle + back + `<input class="search" type="search" placeholder="Chercher : Buchholz, PWH, RPN…" aria-label="Chercher dans les fiches" value="${esc(fq)}" data-input="fq">
         <div class="filters">${[['', 'Toutes'], ...CATF].map(([k, n]) => btn('fcat', k, n, fcat === k ? 'on' : '')).join('')}</div>
         ${block('Fiche du jour', i === null ? empty('Pas de fiche aujourd’hui : jour non travaillé.') : ficheItem(i))}
         <div id="flist">${ficheList()}</div>
@@ -382,6 +415,89 @@ function noteList() {
     .map(n => `<section class="note">${item('edit-notes', n.id, (n.fav ? '★ ' : '') + esc(n.title), esc([n.folder, n.text].filter(Boolean).join(', ').slice(0, 120)), '', 'sun')}${n.file ? btn('open', n.file, 'Ouvrir ' + esc(n.fileName), 'add') : ''}</section>`).join('') || empty('Vos notes, photos et PDF arrivent ici.');
 }
 
+/* visites de poste */
+const forms = new Map();
+const visitName = v => { const m = S.modeles.find(x => x.id === v.model); return v.title || m?.name || 'Visite'; };
+function visitList() {
+  const models = S.modeles.map(m => `<div class="model"><span><b>${esc(m.name)}</b></span><button class="main" data-act="vnew" data-id="${m.id}">Nouvelle visite</button><button data-act="mdel" data-id="${m.id}" aria-label="Retirer ce document">×</button></div>`).join('');
+  const visits = [...S.visites].sort((a, b) => b.at - a.at).map(v => `<div class="model"><button class="open" data-act="shelf" data-id="v:${v.id}"><b>${esc(visitName(v))}</b><small>${fr(v.date)}, ${Object.keys(v.values.rows).length} ligne(s) remplie(s)</small></button><button data-act="vdel" data-id="${v.id}" aria-label="Supprimer la visite">×</button></div>`).join('');
+  return (visits ? block('Mes visites', visits) : '')
+    + block('Documents vierges', (models || empty('Importe tes documents Word (.docx) depuis l’app Fichiers.')) + `<label class="upload">+ Importer un document Word<input type="file" data-change="modele" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>`);
+}
+function visitForm(id) {
+  const v = S.visites.find(x => x.id === id), back = `<button class="back" data-act="shelf" data-id="visite">‹ Mes visites</button>`;
+  if (!v) return back;
+  const form = forms.get(v.model);
+  if (!form) {
+    req(store('files').get(S.modeles.find(m => m.id === v.model)?.file)).then(Visite.read).then(f => { forms.set(v.model, f); if (shelf === 'v:' + id) render(); }).catch(() => toast('Document introuvable : importe-le de nouveau.'));
+    return back + empty('Ouverture du document…');
+  }
+  const rows = v.values.rows, area = (key, text) => `<textarea rows="2" data-v="comment" data-key="${key}" aria-label="Commentaire" placeholder="Commentaire"${text ? '' : ' hidden'}>${esc(text || '')}</textarea>`;
+  const item = it => {
+    const r = rows[it.key] || {};
+    if (it.value) return `<div class="check"><p>${esc(it.label)}</p><input data-v="value" data-key="${it.key}" inputmode="decimal" value="${esc(r.value || '')}" aria-label="${esc(it.label)}" placeholder="Valeur ${esc(it.unit)}"></div>`;
+    return `<div class="check"><p>${esc(it.label)}</p><div class="boxes">${Visite.BOXES.map(b => `<button class="b${b}" data-act="vbox" data-id="${it.key}|${b}" aria-pressed="${r.box === b}">${b}</button>`).join('')}<button class="note" data-act="vnote" data-id="${it.key}" aria-label="Commenter">✎</button></div>${area(it.key, r.comment)}</div>`;
+  };
+  const sections = form.sections.map((s, n) => { const done = s.items.filter(i => rows[i.key]?.box || rows[i.key]?.value).length;
+    return `<details class="sect" data-n="${n}"${v.openSection === n ? ' open' : ''}><summary><b>${esc(s.title)}</b><em>${done}/${s.items.length}</em></summary>${s.items.map(item).join('')}</details>`; }).join('');
+  return back + `<h2 class="vtitle">${esc(visitName(v))}</h2>`
+    + block('En-tête', form.fields.map(f => `<label>${esc(f.label)}<input data-v="field" data-key="${f.key}" value="${esc(v.values.fields[f.key] || '')}"></label>`).join('') || empty('Aucun champ d’en-tête.'))
+    + sections
+    + block('Observations', `<textarea rows="4" data-v="notes" aria-label="Observations" placeholder="Remarques générales">${esc(v.values.notes || '')}</textarea>`)
+    + `<button class="main wide" data-act="vexport" data-id="${v.id}">Enregistrer en Word</button>`;
+}
+let visitTimer, visitFile;
+const saveSoon = () => { clearTimeout(visitTimer); visitTimer = setTimeout(save, 400); };
+const openVisit = () => S.visites.find(x => 'v:' + x.id === shelf);
+document.addEventListener('input', e => {
+  const t = e.target, kind = t.dataset.v, v = kind && openVisit();
+  if (!v) return;
+  if (kind === 'notes') v.values.notes = t.value;
+  else if (kind === 'field') {
+    v.values.fields[t.dataset.key] = t.value;
+    const poste = forms.get(v.model).fields.find(f => /poste/i.test(f.label));
+    if (poste?.key === t.dataset.key) { v.title = t.value; $('.vtitle').textContent = visitName(v); }
+  } else (v.values.rows[t.dataset.key] ||= {})[kind] = t.value;
+  saveSoon();
+});
+document.addEventListener('toggle', e => { const v = e.target.classList?.contains('sect') && openVisit(); if (v && e.target.open) { v.openSection = +e.target.dataset.n; saveSoon(); } }, true);
+async function visitAction(act, id, b) {
+  if (act === 'vnew') { const v = { id: uid(), model: id, title: '', date: today(), at: Date.now(), values: { fields: {}, rows: {}, notes: '' } }; S.visites.push(v); await save(); shelf = 'v:' + v.id; render(); scrollTo(0, 0); }
+  if (act === 'vbox') {
+    const v = openVisit(), [key, box] = id.split('|'), r = v.values.rows[key] ||= {};
+    r.box = r.box === box ? '' : box;
+    b.parentElement.querySelectorAll('[class^=b]').forEach(x => x.setAttribute('aria-pressed', x === b && !!r.box));
+    if (box === 'PB' && r.box) b.parentElement.nextElementSibling.hidden = false;
+    const s = b.closest('details'); s.querySelector('em').textContent = [...s.querySelectorAll('.check')].filter(c => c.querySelector('[aria-pressed=true]') || c.querySelector('input')?.value).length + '/' + s.querySelectorAll('.check').length;
+    saveSoon();
+  }
+  if (act === 'vnote') { const a = b.parentElement.nextElementSibling; a.hidden = false; a.focus(); }
+  if (act === 'vexport') {
+    const v = S.visites.find(x => x.id === id), m = S.modeles.find(x => x.id === v.model);
+    try {
+      const blob = await Visite.produce(await req(store('files').get(m.file)), v.values);
+      visitFile = { blob, name: `${m.name} - ${v.title || 'poste'} - ${v.date}`.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim() + '.docx' };
+      dialog(`<h2>Document prêt</h2><p>${esc(visitFile.name)}</p><button class="main wide" data-act="vshare">Enregistrer le fichier</button><p class="empty">Choisis « Enregistrer dans Fichiers », ou envoie-le par mail.</p><button class="wide" data-act="close">Fermer</button>`);
+    } catch (e) { toast('Impossible de créer le document : ' + e.message); }
+  }
+  if (act === 'vshare') share(visitFile.name, visitFile.blob.type, visitFile.blob);
+  if ((act === 'vdel' || act === 'mdel') && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Sûr ?'; return; }
+  if (act === 'vdel') { S.visites = S.visites.filter(x => x.id !== id); await commit('Visite supprimée.'); }
+  if (act === 'mdel') {
+    if (S.visites.some(v => v.model === id)) return toast('Supprime d’abord les visites de ce document.');
+    const m = S.modeles.find(x => x.id === id); await done2(m.file); S.modeles = S.modeles.filter(x => x.id !== id); forms.delete(id); await commit('Document retiré.');
+  }
+}
+const done2 = async key => { const s = store('files', 'readwrite'); s.delete(key); await done(s); };
+async function importModel(file) {
+  try {
+    const form = await Visite.read(file), key = uid(), s = store('files', 'readwrite');
+    s.put(file, key); await done(s);
+    const model = { id: uid(), name: file.name.replace(/\.docx$/i, '').replace(/^PS-F\.MAINT-/i, '').replace(/[_-]+/g, ' ').replace(/version finale/i, '').trim(), file: key };
+    S.modeles.push(model); forms.set(model.id, form);
+    await commit(`Document importé : ${form.sections.reduce((a, x) => a + x.items.length, 0)} lignes.`);
+  } catch (e) { toast(e.message || 'Document illisible.'); }
+}
 let shown;
 function render() {
   if (S.settings.theme) document.documentElement.dataset.theme = S.settings.theme; else delete document.documentElement.dataset.theme;
@@ -558,7 +674,7 @@ function rappelFiches() {
 const dataURL = blob => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
 async function backup() {
   const files = {};
-  for (const n of S.notes) if (n.file) { const b = await req(store('files').get(n.file)); if (b) files[n.file] = await dataURL(b); }
+  for (const n of [...S.notes, ...S.modeles]) if (n.file) { const b = await req(store('files').get(n.file)); if (b) files[n.file] = await dataURL(b); }
   share(`ene10-sauvegarde-${today()}.json`, 'application/json', JSON.stringify({ app: 'ene10', state: S, files }));
 }
 async function importProfile(file) {
@@ -566,7 +682,7 @@ async function importProfile(file) {
     const d = JSON.parse(await file.text());
     if (!['ene10-profil', 'tramontane-profil'].includes(d.app)) throw 0;
     Object.assign(S.settings, d.settings);
-    for (const key of ['career', 'pay']) S[key] = [...S[key].filter(x => !d[key].some(y => y.id === x.id)), ...d[key]];
+    for (const key of ['career', 'pay', 'money']) { const add = d[key] || []; S[key] = [...S[key].filter(x => !add.some(y => y.id === x.id)), ...add]; }
     $('#dlg').close(); await commit('Profil importé.');
   } catch (e) { toast('Profil invalide.'); }
 }
@@ -588,7 +704,9 @@ async function restore(file) {
 document.addEventListener('click', async e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const { act, id } = b.dataset, [verb, list] = act.split('-');
-  if (act === 'tab') { tab = id; if (id === 'home') day = today(); render(); scrollTo(0, 0); }
+  if (['vnew', 'vbox', 'vnote', 'vexport', 'vshare', 'vdel', 'mdel'].includes(act)) return visitAction(act, id, b);
+  if (act === 'shelf') { shelf = id; render(); scrollTo(0, 0); }
+  else if (act === 'tab') { shelf = ''; tab = id; if (id === 'home') day = today(); render(); scrollTo(0, 0); }
   else if (act === 'settings') settings();
   else if (act === 'spage') { settings(id); $('#dlg').scrollTop = 0; }
   else if (act === 'look') { S.settings.theme = id; commit().then(() => settings()); }
@@ -722,6 +840,7 @@ function showWarning(f) {
   f.querySelector('#catRow').hidden = data.kind !== 'out';
 }
 for (const type of ['input', 'change']) document.addEventListener(type, e => { const f = e.target.closest('form[data-kind=money]'); if (f) { showWarning(f); f.querySelector('.main').textContent = 'Enregistrer'; delete f.dataset.confirmed; } });
+document.addEventListener('change', e => { if (e.target.dataset.change === 'modele' && e.target.files[0]) importModel(e.target.files[0]); });
 document.addEventListener('change', e => {
   const k = e.target.dataset.change;
   if (k === 'day' && e.target.value) { day = e.target.value; render(); }

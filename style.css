@@ -250,3 +250,21 @@ header{grid-template-columns:1fr auto auto auto}
 .tick{flex:none;width:30px;height:30px;padding:0;margin:0;border-radius:50%;border:2.5px solid #3f9b35;background:transparent}
 dialog #msg{bottom:calc(20px + env(safe-area-inset-bottom))}
 .state{font-weight:700;margin:0 0 10px}
+/* dossiers de l'onglet Fiches */
+.shelf{display:flex;align-items:center;gap:14px;width:100%;margin:0 0 12px;padding:18px 16px;text-align:left;border-radius:22px;background:var(--card);border:1px solid var(--edge)}
+.shelf .pico{width:52px;height:52px;border-radius:16px;flex:none}.shelf .pico svg{width:28px;height:28px}.shelf.green .pico{background:#3f7f10}
+.shelf b{display:block;font-size:1.15rem}.shelf small{color:var(--muted);font-weight:500}
+.back{margin:0 0 10px;padding:8px 14px;border-radius:14px}
+/* visites de poste */
+.model{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--edge)}.model:last-of-type{border:0}
+.model>span,.model .open{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}.model b{display:block;font-size:.95rem}.model small{display:block;color:var(--muted)}
+.model button{margin:0;flex:none}.model .open{flex:1;background:none;border:0;padding:0}
+.upload{display:block;text-align:center;border:2px dashed var(--edge);border-radius:16px;padding:14px;margin-top:10px;font-weight:700;color:var(--blue);cursor:pointer}
+.vtitle{font-size:1.2rem;margin:4px 0 8px;overflow-wrap:anywhere}
+.sect{background:var(--card);border:1px solid var(--edge);border-radius:18px;margin:0 0 10px;padding:0 12px}
+.sect summary{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:15px 0;cursor:pointer}.sect summary b{min-width:0;overflow-wrap:anywhere}.sect summary em{font-style:normal;color:var(--muted);font-weight:700;white-space:nowrap}
+.check{border-top:1px solid var(--edge);padding:12px 0}.check p{margin:0 0 8px;font-weight:500;line-height:1.35;overflow-wrap:anywhere}
+.boxes{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}.boxes button{margin:0;padding:0;height:44px;border-radius:12px;font-weight:800;border:1.5px solid var(--edge);background:var(--soft);color:var(--fg)}
+.boxes .bSO[aria-pressed=true]{background:#5f6673;border-color:#5f6673;color:#fff}.boxes .bOK[aria-pressed=true]{background:#2e7d1f;border-color:#2e7d1f;color:#fff}
+.boxes .bAR[aria-pressed=true]{background:#1423dc;border-color:#1423dc;color:#fff}.boxes .bPB[aria-pressed=true]{background:#c2410c;border-color:#c2410c;color:#fff}
+.check textarea,.check input{width:100%;box-sizing:border-box;margin-top:8px;font-size:16px}
