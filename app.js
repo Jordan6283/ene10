@@ -203,12 +203,16 @@ function limitOf(cat, income, m = month) {
   if (cat in PLAN) return planOf(income, m).parts[cat] + debit;
   return debit || Math.round(income * CATS[cat][1] / 100 * (100 - saveRate()) / 80);
 }
-/* le mois conseillé et les six mois à venir */
-function monthPlan(income) {
-  const p = planOf(income, month), row = (n, v, hint) => line(n, hint, `<span data-k="sal">${v}</span>`);
+/* paiements du mois dont le jour est connu (un 31 tombe le dernier jour des mois plus courts) */
+function payDays(m) {
+  const [y, n] = m.split('-').map(Number), len = new Date(y, n, 0).getDate();
+  return S.money.filter(x => x.kind === 'out' && x.rec && !x.nodate && L.inMonth(x, m)).map(x => ({ x, date: m + '-' + String(Math.min(+x.date.slice(8), len)).padStart(2, '0') }));
+}
+/* section repliée : le total reste visible, le détail s'ouvre au toucher */
+const fold = (title, amount, body) => `<details class="fold"><summary><h2>${title}</h2><b>${amount}</b></summary>${body}</details>`;
+function comingMonths() {
   const next = [0, 1, 2, 3, 4, 5].map(n => { const [y, m] = month.split('-').map(Number), k = L.iso(new Date(y, m - 1 + n, 1, 12)).slice(0, 7), q = planOf(incomeOf(k).value, k); return { k, q }; }).filter(x => x.q.income);
-  return block('Mon mois conseillé', `<div class="sum">${row('Salaire', eur(p.income), 'Net du mois')}${line('Prélèvements', 'Chaque mois', eur(p.fixed))}${row('Je peux utiliser', eur(L.round2(p.income - p.fixed)), 'Salaire moins prélèvements')}${row('À économiser', eur(p.save), saveRate() + ' % du salaire')}${Object.entries(p.parts).map(([k, v]) => row(CATS[k][0], eur(v), 'Maximum conseillé')).join('')}</div>`)
-    + block('Les mois à venir', `<div class="sum">${next.map(x => line(fr(x.k + '-15', { month: 'long', year: 'numeric' }), `Prélèvements ${eur(x.q.fixed)}, à économiser <span data-k="sal">${eur(x.q.save)}</span>`, `<span data-k="sal">${eur(L.round2(x.q.income - x.q.fixed))}</span>`)).join('')}</div><p class="empty">À droite : ce qui reste après les prélèvements.</p>`);
+  return next.length ? fold('Les mois à venir', '', `${next.map(x => line(fr(x.k + '-15', { month: 'long', year: 'numeric' }), `À économiser <span data-k="sal">${eur(x.q.save)}</span>`, `<span data-k="sal">${eur(L.round2(x.q.income - x.q.fixed))}</span>`)).join('')}<p class="empty">À droite : ce qui reste après les prélèvements.</p>`) : '';
 }
 const catOf = x => CATS[x.cat] ? x.cat : 'autre';
 const spentOn = (cat, m, except) => L.round2(S.money.filter(x => x.kind === 'out' && x.id !== except && catOf(x) === cat && L.inMonth(x, m)).reduce((a, x) => a + L.share(x), 0) / 100);
@@ -226,14 +230,23 @@ function advice(income, out, saved) {
   const minSave = L.round2(income * saveRate() / 100), maxOut = L.round2(income - minSave), room = L.round2(maxOut - out);
   const current = month === today().slice(0, 7), now = new Date(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
   const gauge = (label, value, goal, text, bad) => `<div class="gauge ${bad ? 'bad' : ''}"><div><span>${label}</span><b>${eur(value)} <small>/ <span data-k="sal">${eur(goal)}</span></small></b></div><progress max="${goal || 1}" value="${Math.max(0, Math.min(value, goal))}"></progress><small data-k="sal">${text}</small></div>`;
-  const envelopes = Object.entries(CATS).map(([k, [name]]) => {
+  /* les budgets à surveiller en grand ; les charges qui tombent toutes seules à part */
+  const debit = k => S.money.some(x => x.kind === 'out' && x.rec && catOf(x) === k && L.inMonth(x, month));
+  const own = k => S.settings.limits[k] !== undefined && S.settings.limits[k] !== '';
+  const euro = n => eur(Math.round(n)).replace(/,00(?=\s*€)/, '');
+  const tiles = [], fixed = [];
+  for (const [k, [name]] of Object.entries(CATS)) {
     const spent = spentOn(k, month), max = limitOf(k, income, month), over = spent > max;
-    return `<button class="env ${over ? 'over' : ''}" data-act="new-exp" data-id="${k}"><span><b>${name}</b><em>${eur(spent)} / <span data-k="sal">${eur(max)}</span></em></span><progress max="${max || 1}" value="${Math.min(spent, max)}"></progress>${over ? `<small>Attention : ${eur(L.round2(spent - max))} au-dessus</small>` : ''}</button>`;
-  }).join('');
-  return `<section><div class="title"><h2>Bien gérer ce mois</h2></div>
+    if (debit(k) && !(k in PLAN)) { fixed.push([k, name, spent, over]); continue; }
+    if (!(k in PLAN) && !spent && !own(k)) continue;
+    tiles.push(`<button class="env ${over ? 'over' : ''}" data-act="new-exp" data-id="${k}"><b>${name}</b><strong data-k="sal">${euro(Math.abs(max - spent))}</strong><small>${over ? 'au-dessus' : 'disponible'}</small><progress max="${max || 1}" value="${Math.min(spent, max)}"></progress><em>${euro(spent)} sur <span data-k="sal">${euro(max)}</span></em></button>`);
+  }
+  const fixedTotal = L.round2(fixed.reduce((a, x) => a + x[2], 0));
+  return `<section><div class="title"><h2>Mes budgets</h2></div><div class="envs">${tiles.join('')}</div><p class="empty">Touchez une case pour noter une dépense.</p></section>
+    <section><div class="title"><h2>Ce mois-ci</h2></div>
     ${gauge('Dépenses maximum', out, maxOut, room < 0 ? `Attention : ${eur(-room)} au-dessus` : current ? `Il reste ${eur(room)}, soit ${eur(L.round2(room / days))} par jour` : `Marge : ${eur(room)}`, room < 0)}
     ${gauge('Épargne minimum', saved, minSave, saved >= minSave ? 'Objectif atteint' : `Encore ${eur(L.round2(minSave - saved))} à mettre de côté`)}</section>
-    <section><div class="title"><h2>Mes budgets</h2></div><p class="empty">Maximum conseillé pour votre part. Touchez un poste pour ajouter une dépense.</p>${envelopes}</section>`;
+    ${fixed.length ? fold('Charges fixes', eur(fixedTotal), fixed.map(([k, name, spent, over]) => `<button class="charge" data-act="new-exp" data-id="${k}"><span>${name}${over ? ' (au-dessus)' : ''}</span><b>${eur(spent)}</b></button>`).join('')) : ''}`;
 }
 
 /* tous les prélèvements (dépenses mensuelles) du mois, dans l'ordre des dates */
@@ -242,7 +255,7 @@ function debits(income) {
   const total = xs => L.round2(xs.reduce((a, x) => a + L.share(x), 0) / 100);
   const all = total(rows), now = today(), current = month === now.slice(0, 7);
   const next = current ? rows.filter(x => x.date.slice(8) >= now.slice(8)) : [];
-  const body = rows.map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), `Le ${+x.date.slice(8)} du mois${+x.share !== 100 && x.share !== '' && x.share !== undefined ? `, ma part ${esc(x.share)} %` : ''}`, eur(L.share(x) / 100), 'coral')).join('');
+  const body = rows.map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), `${x.nodate ? 'Jour à préciser' : `Le ${+x.date.slice(8)} du mois`}${+x.share !== 100 && x.share !== '' && x.share !== undefined ? `, ma part ${esc(x.share)} %` : ''}`, eur(L.share(x) / 100), 'coral')).join('');
   return block('Prélèvements du mois', rows.length ? `${body}<div class="sum">${line('Total des prélèvements', `${rows.length} par mois, soit ${eur(L.round2(all * 12))} par an`, eur(all))}${current ? line('Encore à passer ce mois', `${next.length} à venir`, eur(total(next))) : ''}${income ? line('Reste après prélèvements', 'Pour les courses, les sorties et l’épargne', `<span data-k="sal">${eur(L.round2(income - all))}</span>`) : ''}</div>` : empty('Ajoutez votre loyer, vos abonnements et assurances : ils reviennent chaque mois tout seuls.'), btn('new-debit', '', '+ Ajouter', 'add'));
 }
 
@@ -349,24 +362,25 @@ const views = {
   },
   plan() {
     const [y, m] = month.split('-').map(Number), len = new Date(y, m, 0).getDate(), first = (new Date(y, m - 1, 1).getDay() + 6) % 7;
-    const list = L.expand(S.events, month + '-01', month + '-' + String(len).padStart(2, '0')), h = L.holidays(y);
+    const list = L.expand(S.events, month + '-01', month + '-' + String(len).padStart(2, '0')), h = L.holidays(y), pays = payDays(month);
     let cells = [...'LMMJVSD'].map(x => `<span>${x}</span>`).join('') + '<span></span>'.repeat(first);
     for (let i = 1; i <= len; i++) {
       const s = month + '-' + String(i).padStart(2, '0'), ev = list.filter(e => e.date === s), abs = ev.find(e => L.ABSENCES.includes(e.type));
       const off = ev.filter(e => e.type === 'heures').reduce((a, e) => a + (+e.h || 0), 0);
       const mark = abs ? `<em>${{ rtt: 'RTT', conge: 'CP', maladie: 'Mal' }[abs.type]}</em>` : off ? `<em>−${esc(hrs(off))}</em>` : h[s] ? '<em>Férié</em>' : ev.slice(0, 3).map(e => `<i class="${TONE[e.type]}"></i>`).join('');
       const we = (first + i - 1) % 7 > 4;
-      cells += `<button data-act="sel" data-id="${s}" aria-label="${fr(s)}" class="${we ? 'we' : ''} ${h[s] ? 'hol' : ''} ${abs ? 'abs ' + TONE[abs.type] : ''} ${s === today() ? 'now' : ''} ${s === sel ? 'sel' : ''}">${i}<small>${mark}</small></button>`;
+      cells += `<button data-act="sel" data-id="${s}" aria-label="${fr(s)}" class="${we ? 'we' : ''} ${h[s] ? 'hol' : ''} ${abs ? 'abs ' + TONE[abs.type] : ''} ${s === today() ? 'now' : ''} ${s === sel ? 'sel' : ''}">${i}<small>${mark}</small>${pays.some(p => p.date === s) ? '<span class="euro" aria-label="paiement">€</span>' : ''}</button>`;
     }
     const dayList = list.filter(e => e.date === sel), clashes = [y, y + 1].flatMap(a => L.fridayClashes(S.events, a)).filter(c => c.date >= today()), conf = L.conflicts(list);
     const quick = (type, label) => { const on = dayList.some(e => e.type === type); return `<button data-act="abs" data-id="${type}" class="${TONE[type]} ${on ? 'on' : ''}" aria-pressed="${on}">${label}</button>`; };
     const next = L.expand(S.events, today(), L.addDays(today(), 60)).filter(e => !L.ABSENCES.includes(e.type)).slice(0, 5);
-    return `${quickAdd()}<section class="calcard">${head()}<div class="cal">${cells}</div></section>
+    return `${quickAdd()}<section class="calcard">${head()}<div class="cal">${cells}</div>${pays.length ? '<p class="legend"><span class="euro">€</span> jour de paiement</p>' : ''}</section>
       <section><div class="title"><h2 class="cap">${fr(sel, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div>${h[sel] ? `<p class="empty">${h[sel]}</p>` : ''}
       <div class="quick">${quick('conge', 'Congé')}${quick('rtt', 'RTT')}${quick('maladie', 'Maladie')}</div>
       <button class="wide ${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? 'main' : ''}" data-act="astreinte" data-k="sal">${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? `Semaine d’astreinte, environ ${eur(astValue(L.mondayOf(sel)))}` : 'Je suis d’astreinte cette semaine'}</button>
       ${btn('new-off', sel, 'Poser des heures', 'wide')}
       ${dayList.filter(e => !L.ABSENCES.includes(e.type)).map(eventItem).join('')}
+      ${pays.filter(p => p.date === sel).map(({ x }) => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), 'Paiement du jour', eur(L.share(x) / 100), 'coral')).join('')}
       ${btn('new-ev', sel, '+ Rendez-vous ou formation', 'wide add')}</section>
       ${clashes.map(c => `<section class="notice">Vendredi férié sur un RTT : ${fr(c.date, { day: 'numeric', month: 'long', year: 'numeric' })}, ${c.name}</section>`).join('')}
       ${conf.map(([a, b]) => `<section class="notice">Conflit le ${fr(a.date)} : ${esc(a.title || TYPES[a.type])} et ${esc(b.title || TYPES[b.type])}</section>`).join('')}
@@ -383,7 +397,7 @@ const views = {
     const left = L.round2(income - out - saved);
     return toggle + head() + `<section class="hero"><p>Il vous reste</p><div class="huge" data-k="sal">${eur(left)}</div>${entered ? '' : income ? `<p class="fine">Calculé avec votre ${incomeOf(month).usual ? 'salaire habituel' : 'paie estimée'}.</p>` : '<p class="fine">Ajoutez votre revenu pour commencer.</p>'}
       <div class="trio">${[['Revenus', income], ['Dépenses', out], ['Épargne', saved]].map(([n, v]) => `<div${n === 'Revenus' ? ' data-k="sal"' : ''}><span>${n}</span><b>${eur(v)}</b></div>`).join('')}</div></section>
-      ${income ? monthPlan(income) + advice(income, out, saved) : ''}
+      ${income ? advice(income, out, saved) + comingMonths() : ''}
       ${block('Autres opérations', list.filter(x => !(x.kind === 'out' && x.rec)).map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), [x.rec ? 'Chaque mois' : fr(x.date), x.status === 'planned' && !x.rec ? 'prévu' : '', x.share !== '' && +x.share !== 100 ? `ma part ${esc(x.share)} %` : ''].filter(Boolean).join(', '), `<span${x.kind === 'in' ? ' data-k="sal"' : ''}>${(x.kind === 'in' ? '+ ' : '− ') + eur(L.share(x) / 100)}</span>`, { in: 'green', out: 'coral', save: 'violet' }[x.kind])).join('') || empty('Ajoutez un revenu ou une dépense.'), btn('edit-money', '', '+ Ajouter', 'add'))}
       ${block('Objectifs', S.goals.map(g => item('edit-goals', g.id, esc(g.label), `<progress max="${+g.target}" value="${+g.saved || 0}"></progress>`, `${eur(+g.saved || 0)} / ${eur(+g.target)}`, 'violet')).join('') || empty('Fixez un objectif d’épargne.'), btn('edit-goals', '', '+ Ajouter', 'add'))}`;
   },
@@ -498,7 +512,7 @@ async function importModel(file) {
     await commit(`Document importé : ${form.sections.reduce((a, x) => a + x.items.length, 0)} lignes.`);
   } catch (e) { toast(e.message || 'Document illisible.'); }
 }
-const APP_VERSION = 20;
+const APP_VERSION = 23;
 /* va rechercher les fichiers en ligne sans toucher aux données ni à l'abonnement aux notifications */
 async function updateApp(b) {
   b.disabled = true; b.textContent = 'Recherche…';
@@ -822,6 +836,7 @@ document.addEventListener('submit', async e => {
     $('#dlg').close(); return commit('Enregistré.');
   }
   const old = S[kind].find(x => x.id === id) || {}, item = { ...old, ...data, id: id || uid() };
+  if (old.nodate && data.date !== old.date) delete item.nodate;
   if (kind === 'events') {
     const bad = [];
     if (data.end && data.end < item.date) bad.push(['end', 'la date de fin est avant le début']);

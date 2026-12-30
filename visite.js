@@ -104,17 +104,34 @@ const Visite = (() => {
       kids(pr, 'jc').forEach(x => x.remove());
       pr.insertBefore(make(doc, 'jc', { val: 'center' }), kids(pr, 'rPr')[0] || kids(pr, 'sectPr')[0] || null);
     }
+    /* même police et même taille que la case d'origine ; l'espace invisible déjà présent décalerait la croix */
+    const runs = kids(p, 'r'), pr = kids(p, 'pPr')[0];
+    const base = (runs.length && kids(runs[0], 'rPr')[0]) || (pr && kids(pr, 'rPr')[0]);
     const r = make(doc, 'r'), rpr = make(doc, 'rPr'), t = make(doc, 't');
-    if (bold) rpr.appendChild(make(doc, 'b'));
-    rpr.appendChild(make(doc, 'sz', { val: size }));
+    if (base) for (const c of [...base.children]) if (!['ins', 'del', 'moveFrom', 'moveTo', 'rPrChange'].includes(c.localName)) rpr.appendChild(c.cloneNode(true));
+    if (bold && !kids(rpr, 'b').length) rpr.insertBefore(make(doc, 'b'), [...rpr.children].find(c => !['rStyle', 'rFonts'].includes(c.localName)) || null);
+    if (!base) rpr.appendChild(make(doc, 'sz', { val: size }));
+    for (const x of runs) if ([...x.children].every(c => c.localName === 'rPr' || (c.localName === 't' && !c.textContent.trim()))) x.remove();
     t.textContent = text; t.setAttribute('xml:space', 'preserve');
     r.append(rpr, t); p.appendChild(r);
     return p;
   }
+  /* texte ajouté dans une case vide : une seule ligne, au milieu de la hauteur, sans retrait qui le décale */
   function write(doc, tc, text, style) {
-    let p = kids(tc, 'p')[0];
+    const ps = kids(tc, 'p');
+    let p = ps[0];
     if (!p) tc.appendChild(p = make(doc, 'p'));
+    for (const x of ps.slice(1)) if (!textOf(x) && !all(x, 'sectPr').length && !all(x, 'drawing').length) x.remove();
+    const ppr = kids(p, 'pPr')[0];
+    if (ppr && style.center) kids(ppr, 'ind').forEach(x => x.remove());
     paragraph(doc, text, style, p);
+    middle(doc, tc);
+  }
+  function middle(doc, tc) {
+    let pr = kids(tc, 'tcPr')[0];
+    if (!pr) tc.insertBefore(pr = make(doc, 'tcPr'), tc.firstChild);
+    kids(pr, 'vAlign').forEach(x => x.remove());
+    pr.insertBefore(make(doc, 'vAlign', { val: 'center' }), kids(pr, 'hideMark')[0] || null);
   }
   /* case « V » trop étroite pour la valeur : on la réunit avec les cases vides voisines de même couleur (aspect inchangé) */
   function widen(tc) {
@@ -133,7 +150,7 @@ const Visite = (() => {
   }
   function fill(doc, values) {
     const form = analyse(doc), remarks = [];
-    for (const f of form.fields) if (values.fields?.[f.key]) write(doc, f.tc, values.fields[f.key], {});
+    for (const f of form.fields) if (values.fields?.[f.key]) write(doc, f.tc, values.fields[f.key], { center: true });
     for (const s of form.sections) for (const it of s.items) {
       const v = values.rows?.[it.key];
       if (!v) continue;
@@ -141,12 +158,12 @@ const Visite = (() => {
         if (!v.value) continue;
         widen(it.value);
         const t = all(it.value, 't').find(x => x.textContent.trim() === 'V');
-        if (t) { t.textContent = v.value + ' V'; t.setAttribute('xml:space', 'preserve'); } else write(doc, it.value, v.value + ' ', { center: true });
+        if (t) { t.textContent = v.value + ' V'; t.setAttribute('xml:space', 'preserve'); middle(doc, it.value); } else write(doc, it.value, v.value + ' ', { center: true });
         continue;
       }
       let mark = 'X';
       if (v.comment) {
-        if (it.note) write(doc, it.note, v.comment, { size: 14 });
+        if (it.note) write(doc, it.note, v.comment, { size: 16, center: true });
         else { remarks.push(`${s.title} – ${it.label} : ${v.comment}`); mark = String(remarks.length); } /* convention du document : n° d'ordre dans la colonne */
       }
       if (v.box) write(doc, it.box[v.box], mark, { bold: true, center: true });

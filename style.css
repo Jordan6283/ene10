@@ -107,9 +107,6 @@ button{border-radius:999px}.week button,.cal button,.choices button,.quick butto
 .stat.sun b{color:var(--green)}
 .hero::after{right:-110px;top:-110px;opacity:.35}.hero>*{position:relative;z-index:1}
 .cyan i,i.cyan{background:var(--cyan)}button:disabled{opacity:.35;cursor:default}
-.env{display:block;width:100%;background:none;border-radius:12px;padding:10px 0;text-align:left;font-weight:400}
-.env span{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.env em{font-style:normal;font-size:.9rem;color:var(--muted)}
-.env small{display:block;margin-top:5px;color:#b45f00;font-weight:700}.env.over progress::-webkit-progress-value{background:#f59a23}.env.over progress::-moz-progress-bar{background:#f59a23}
 .warnbox{background:#f59a23;color:#231300;border-radius:14px;padding:12px;font-weight:700;margin:0 0 12px}
 article h4{margin:16px 0 4px;color:var(--blue);font-size:1rem}article p{margin:0 0 8px;line-height:1.55}article h2{margin-top:0}
 .retenir{background:color-mix(in srgb,var(--sun) 24%,var(--card));border-radius:14px;padding:12px;font-weight:700;margin:14px 0}article details{margin:12px 0}
@@ -269,3 +266,32 @@ dialog #msg{bottom:calc(20px + env(safe-area-inset-bottom))}
 .boxes .bAR[aria-pressed=true]{background:#1423dc;border-color:#1423dc;color:#fff}.boxes .bPB[aria-pressed=true]{background:#c2410c;border-color:#c2410c;color:#fff}
 .check textarea,.check input{width:100%;box-sizing:border-box;margin-top:8px;font-size:16px}
 .version{text-align:center;color:var(--muted);margin:14px 0 8px;font-weight:600}
+/* budgets : une case par poste, le montant disponible en grand */
+.envs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+.env{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;padding:14px 12px;border-radius:16px;background:var(--soft);color:var(--fg);text-align:left;font-weight:400}
+.env b{font-size:1rem;line-height:1.25;min-height:2.5em}
+.env strong{font-size:1.75rem;line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.env small{font-size:.85rem;color:var(--muted);font-weight:600}
+.env progress{height:10px;background:var(--card)}.env progress::-webkit-progress-bar{background:var(--card)}
+.env em{font-style:normal;font-size:.85rem;color:var(--muted)}
+.env.over{box-shadow:inset 0 0 0 2px #f59a23}.env.over strong,.env.over small{color:#c56a00}.env.over progress::-webkit-progress-value{background:#f59a23}.env.over progress::-moz-progress-bar{background:#f59a23}
+.fold{background:var(--card);border:1px solid var(--edge);border-radius:16px;margin-top:14px;padding:0 18px}
+.fold summary{display:flex;align-items:center;gap:10px;min-height:64px;cursor:pointer;list-style:none}.fold summary::-webkit-details-marker{display:none}
+.fold summary h2{flex:1;margin:0}.fold summary b{font-size:1.15rem;white-space:nowrap}
+.fold summary::after{content:"";width:9px;height:9px;flex:none;border:solid var(--muted);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}.fold[open] summary::after{transform:rotate(225deg)}
+.fold[open]{padding-bottom:12px}
+.charge{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 0;background:none;border-radius:0;border-top:1px solid var(--edge);color:var(--fg);text-align:left;font-size:1.05rem;font-weight:500}
+.charge b{white-space:nowrap;font-variant-numeric:tabular-nums}
+/* rien ne doit passer sous l'heure et la batterie de l'iPhone */
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+/* des blocs bien détachés les uns des autres */
+section,.fold{margin-top:26px}
+section.calcard+section{margin-top:26px}
+.home3{gap:18px}
+:root[data-theme=dark]{--bg:#111216;--card:#282b34;--soft:#363a46;--edge:#4a505f}
+:root[data-theme=dark] :is(section,.stat,.fold,.tile3){border:1.5px solid var(--edge);box-shadow:0 8px 18px -8px #000}
+:root:not([data-theme=dark]) .fold{border:1.5px solid var(--edge);box-shadow:0 2px 8px #10163a14}
+.cal button{position:relative}
+.euro{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:#ffb51f;color:#2b1c00;font:800 10px/1 -apple-system,system-ui,sans-serif}
+.cal .euro{position:absolute;top:2px;right:2px}
+.legend{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:var(--muted);font-size:.85rem}
