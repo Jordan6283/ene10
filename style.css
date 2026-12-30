@@ -268,3 +268,4 @@ dialog #msg{bottom:calc(20px + env(safe-area-inset-bottom))}
 .boxes .bSO[aria-pressed=true]{background:#5f6673;border-color:#5f6673;color:#fff}.boxes .bOK[aria-pressed=true]{background:#2e7d1f;border-color:#2e7d1f;color:#fff}
 .boxes .bAR[aria-pressed=true]{background:#1423dc;border-color:#1423dc;color:#fff}.boxes .bPB[aria-pressed=true]{background:#c2410c;border-color:#c2410c;color:#fff}
 .check textarea,.check input{width:100%;box-sizing:border-box;margin-top:8px;font-size:16px}
+.version{text-align:center;color:var(--muted);margin:14px 0 8px;font-weight:600}

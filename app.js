@@ -498,6 +498,19 @@ async function importModel(file) {
     await commit(`Document importé : ${form.sections.reduce((a, x) => a + x.items.length, 0)} lignes.`);
   } catch (e) { toast(e.message || 'Document illisible.'); }
 }
+const APP_VERSION = 20;
+/* va rechercher les fichiers en ligne sans toucher aux données ni à l'abonnement aux notifications */
+async function updateApp(b) {
+  b.disabled = true; b.textContent = 'Recherche…';
+  try {
+    const sw = await (await fetch('sw.js?' + Date.now(), { cache: 'no-store' })).text();
+    const version = sw.match(/VERSION = '([^']+)'/)[1], files = JSON.parse(sw.match(/FILES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
+    await (await caches.open(version)).addAll(files.map(f => new Request(f, { cache: 'reload' })));
+    await (await navigator.serviceWorker.getRegistration())?.update();
+    for (const n of await caches.keys()) if (n !== version && n !== 'ene10-agenda') await caches.delete(n);
+    location.reload();
+  } catch (e) { b.disabled = false; b.textContent = 'Mettre à jour l’application'; toast('Mise à jour impossible : vérifie le réseau.'); }
+}
 let shown;
 function render() {
   if (S.settings.theme) document.documentElement.dataset.theme = S.settings.theme; else delete document.documentElement.dataset.theme;
@@ -615,6 +628,7 @@ function settings(page) {
   const look = [['', 'today', 'Blanc'], ['dark', 'moon', 'Nuit']].map(([v, ic, l]) => `<button data-act="look" data-id="${v}" class="${(s.theme === 'dark') === (v === 'dark') ? 'on' : ''}">${icon(ic)}<span>${l}</span></button>`).join('');
   dialog(`<div class="shead"><h2>Réglages</h2>${btn('close', '', 'Fermer', 'back')}</div>
     <div class="look">${look}</div>
+    <p class="version">Version ${APP_VERSION}</p><button class="wide" data-act="update">Mettre à jour l’application</button>
     <div class="slist masks">${[['hideSal', 'Flouter le salaire', 'Paie, revenus et reste'], ['hideExp', 'Flouter les dépenses', 'Dépenses, épargne et objectifs'], ['hideAll', 'Flouter toutes les sommes', 'Tout ce qui est en euros']].map(([k, t, d]) => `<button class="srow" data-act="mask" data-id="${k}" aria-pressed="${!!s[k]}"><span><b>${t}</b><small>${d}</small></span><i class="switch"></i></button>`).join('')}</div>
     <div class="slist">${row('profil', 'notes', 'Mon profil', career ? esc(`GF ${career.gf || '?'}, NR ${career.nr || '?'}`) : 'À importer')}
     ${row('rappels', 'today', 'Notifications', esc(s.pushOn ? `Activées, résumé ${s.summaryTime}, fiche ${s.ficheTime}` : 'À activer'))}
@@ -730,6 +744,7 @@ document.addEventListener('click', async e => {
   else if (act === 'theme') { S.settings.theme = S.settings.theme === 'dark' ? '' : 'dark'; commit(); }
   else if (act === 'fcat') { fcat = id; render(); }
   else if (act === 'rappel') rappelFiches();
+  else if (act === 'update') updateApp(b);
   else if (act === 'pushtest') subscription().then(sub => relay('/test', { sub })).then(() => toast('Essai envoyé : regarde tes notifications.'), e => toast(e.message));
   else if (act === 'pushoff') { S.settings.pushOn = false; subscription().then(sub => sub && relay('/sync', { sub, items: [] })).catch(() => {}).then(async () => { await save(); render(); settings('rappels'); }); }
   else if (act === 'ntab') { noteTab = id; render(); }
