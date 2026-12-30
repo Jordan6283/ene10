@@ -180,7 +180,10 @@
   }
 
   /* les notifications des 45 prochains jours : [{ at (ms), title, body, url }] */
-  function notifications({ events, settings: s, start, now, fiches, types, days = 45 }) {
+  /* jour du bilan d'épargne : le 30, ou le dernier jour de février */
+  const ecoDay = m => { const [y, n] = m.split('-').map(Number); return m + '-' + Math.min(30, new Date(y, n, 0).getDate()); };
+
+  function notifications({ events, settings: s, start, now, fiches, types, days = 45, eco = [] }) {
     const out = [], today = iso(new Date(now)), end = addDays(today, days);
     const ms = (d, time) => new Date(d + 'T' + time + ':00').getTime();
     const push = (d, time, title, body, url) => { const t = typeof d === 'number' ? d : ms(d, time); if (t > now) out.push({ at: t, title, body, url }); };
@@ -191,6 +194,7 @@
     for (let d = start; d < today && n < 5000; d = addDays(d, 1)) if (isWorkday(d, events)) n++;
     for (let d = today; d <= end; d = addDays(d, 1)) {
       const work = isWorkday(d, events), list = all.filter(e => e.date === d && open(e));
+      if (d === ecoDay(d.slice(0, 7)) && !eco.includes(d.slice(0, 7))) push(d, '19:00', 'Mes économies', 'Combien as-tu économisé ce mois-ci ? Note la somme.', './#budget');
       const lines = list.map(e => (e.start ? e.start.replace(':', ' h ') + ' ' : '') + name(e) + (e.type === 'heures' ? ' (' + String(e.h).replace('.', ',') + ' h)' : ''));
       if (s.summaryTime && (work || lines.length)) push(d, s.summaryTime, 'Ta journée', lines.length ? lines.join('\n') : 'Rien de prévu au calendrier.', './#today');
       if (!work) continue;
@@ -206,6 +210,6 @@
     return out.sort((a, b) => a.at - b.at).slice(0, 600);
   }
 
-  const api = { notifications, parseQuick, astreinteHeures, mondayOf, round2, iso, addDays, holidays, occurrences, expand, isWorkday, conflicts, fridayClashes, overtimeTotals, inMonth, share, budget, ABSENCES };
+  const api = { ecoDay, notifications, parseQuick, astreinteHeures, mondayOf, round2, iso, addDays, holidays, occurrences, expand, isWorkday, conflicts, fridayClashes, overtimeTotals, inMonth, share, budget, ABSENCES };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

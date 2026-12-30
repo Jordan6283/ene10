@@ -54,7 +54,7 @@ async function sync() {
   if (!S.settings.pushOn) return;
   const sub = await subscription();
   if (!sub) throw new Error('Ce téléphone n’est plus abonné : touche de nouveau Activer.');
-  const items = L.notifications({ events: S.events, settings: S.settings, start: S.start, now: Date.now(), fiches: FICHES.map(f => f.titre), types: TYPES });
+  const items = L.notifications({ events: S.events, settings: S.settings, start: S.start, now: Date.now(), fiches: FICHES.map(f => f.titre), types: TYPES, eco: S.money.filter(x => String(x.id).startsWith('eco-')).map(x => x.id.slice(4)) });
   await relay('/sync', { sub, items });
   S.settings.pushSync = Date.now(); await save();
 }
@@ -208,11 +208,50 @@ function payDays(m) {
   const [y, n] = m.split('-').map(Number), len = new Date(y, n, 0).getDate();
   return S.money.filter(x => x.kind === 'out' && x.rec && !x.nodate && L.inMonth(x, m)).map(x => ({ x, date: m + '-' + String(Math.min(+x.date.slice(8), len)).padStart(2, '0') }));
 }
+/* ---- mes économies : une somme notée le 30 de chaque mois, puis le cumul ---- */
+const monthName = m => fr(m + '-15', { month: 'long' });
+const ofMonth = m => (/^[aeiouéà]/i.test(monthName(m)) ? 'd’' : 'de ') + monthName(m);
+const savedIn = m => L.round2(S.money.filter(x => x.kind === 'save' && (x.rec || x.status !== 'planned') && L.inMonth(x, m)).reduce((a, x) => a + L.share(x), 0) / 100);
+const noted = m => S.money.find(x => x.id === 'eco-' + m);
+function ecoMonths() {
+  const first = S.money.filter(x => x.kind === 'save').map(x => x.date.slice(0, 7)).sort()[0], now = today().slice(0, 7), out = [];
+  if (!first) return out;
+  let [y, m] = first.split('-').map(Number);
+  for (let k = first; k <= now && out.length < 600; k = L.iso(new Date(y, m++, 1, 12)).slice(0, 7)) if (savedIn(k) || noted(k)) out.push({ k, v: savedIn(k) });
+  return out.reverse();
+}
+function advisedSave(m) {
+  const income = incomeOf(m).value, b = L.budget(S.money, m), out = b.actual.out + b.planned.out;
+  return Math.max(0, Math.round(Math.min(income * saveRate() / 100, income - out)));
+}
+/* le 30 (et jusqu'au 5 du mois suivant tant que rien n'est noté), l'application pose la question */
+function ecoAsk() {
+  const t = today(), now = t.slice(0, 7), [y, m] = now.split('-').map(Number), prev = L.iso(new Date(y, m - 2, 1, 12)).slice(0, 7);
+  const k = t >= L.ecoDay(now) ? now : +t.slice(8) <= 5 && prev >= S.start.slice(0, 7) ? prev : '';
+  return k && !noted(k) ? `<section class="notice">Combien as-tu économisé en ${monthName(k)} ? ${btn('eco', k, 'Noter')}</section>` : '';
+}
+function savings() {
+  const list = ecoMonths(), sum = xs => L.round2(xs.reduce((a, x) => a + x.v, 0)), e = noted(month), year = month.slice(0, 4);
+  const amount = v => `<span data-k="sal">${eur(v)}</span>`;
+  const years = [...new Set(list.map(x => x.k.slice(0, 4)))];
+  const report = years.map(a => `<div class="yhead"><span>Année ${a}</span><b>${amount(sum(list.filter(x => x.k.startsWith(a))))}</b></div>${list.filter(x => x.k.startsWith(a)).map(x => `<button class="charge" data-act="eco" data-id="${x.k}"><span class="cap">${monthName(x.k)}</span><b>${amount(x.v)}</b></button>`).join('')}`).join('');
+  return `<section class="savings"><div class="title"><h2>Mes économies</h2></div>
+    <div class="totals"><div><span>En ${year}</span><b>${amount(sum(list.filter(x => x.k.startsWith(year))))}</b></div><div><span>Depuis le début</span><b>${amount(sum(list))}</b></div></div>
+    ${line('Conseillé ' + 'pour ' + monthName(month), 'Ce que tu peux essayer de mettre de côté', amount(advisedSave(month)))}
+    ${e ? line('Noté ' + 'en ' + monthName(month), '', amount(+e.amount)) : ''}
+    ${month <= today().slice(0, 7) ? btn('eco', month, e ? 'Modifier la somme' : 'Noter ce que j’ai économisé', e ? 'wide' : 'wide main') : ''}
+    </section>${list.length ? fold('Bilan par mois', '', report) : ''}`;
+}
+function ecoForm(m) {
+  const e = noted(m);
+  dialog(`<h2>Économies ${ofMonth(m)}</h2><form novalidate data-kind="eco" data-id="${m}">${field('Somme mise de côté (€)', 'amount', 'text', e ? e.amount : '', 'inputmode="decimal" autocomplete="off"')}<p class="empty">Conseillé ce mois-là : <span data-k="sal">${eur(advisedSave(m))}</span>.</p><div class="actions"><button type="button" data-act="close">Annuler</button><button class="main">Enregistrer</button></div></form>`);
+}
+
 /* section repliée : le total reste visible, le détail s'ouvre au toucher */
 const fold = (title, amount, body) => `<details class="fold"><summary><h2>${title}</h2><b>${amount}</b></summary>${body}</details>`;
 function comingMonths() {
   const next = [0, 1, 2, 3, 4, 5].map(n => { const [y, m] = month.split('-').map(Number), k = L.iso(new Date(y, m - 1 + n, 1, 12)).slice(0, 7), q = planOf(incomeOf(k).value, k); return { k, q }; }).filter(x => x.q.income);
-  return next.length ? fold('Les mois à venir', '', `${next.map(x => line(fr(x.k + '-15', { month: 'long', year: 'numeric' }), `À économiser <span data-k="sal">${eur(x.q.save)}</span>`, `<span data-k="sal">${eur(L.round2(x.q.income - x.q.fixed))}</span>`)).join('')}<p class="empty">À droite : ce qui reste après les prélèvements.</p>`) : '';
+  return next.length ? fold('Les mois à venir', '', `${next.map(x => line(fr(x.k + '-15', { month: 'long', year: 'numeric' }), `Économie conseillée <span data-k="sal">${eur(x.q.save)}</span>`, `<span data-k="sal">${eur(L.round2(x.q.income - x.q.fixed))}</span>`)).join('')}<p class="empty">À droite : ce qui reste après les prélèvements.</p>`) : '';
 }
 const catOf = x => CATS[x.cat] ? x.cat : 'autre';
 const spentOn = (cat, m, except) => L.round2(S.money.filter(x => x.kind === 'out' && x.id !== except && catOf(x) === cat && L.inMonth(x, m)).reduce((a, x) => a + L.share(x), 0) / 100);
@@ -245,7 +284,7 @@ function advice(income, out, saved) {
   return `<section><div class="title"><h2>Mes budgets</h2></div><div class="envs">${tiles.join('')}</div><p class="empty">Touchez une case pour noter une dépense.</p></section>
     <section><div class="title"><h2>Ce mois-ci</h2></div>
     ${gauge('Dépenses maximum', out, maxOut, room < 0 ? `Attention : ${eur(-room)} au-dessus` : current ? `Il reste ${eur(room)}, soit ${eur(L.round2(room / days))} par jour` : `Marge : ${eur(room)}`, room < 0)}
-    ${gauge('Épargne minimum', saved, minSave, saved >= minSave ? 'Objectif atteint' : `Encore ${eur(L.round2(minSave - saved))} à mettre de côté`)}</section>
+    </section>
     ${fixed.length ? fold('Charges fixes', eur(fixedTotal), fixed.map(([k, name, spent, over]) => `<button class="charge" data-act="new-exp" data-id="${k}"><span>${name}${over ? ' (au-dessus)' : ''}</span><b>${eur(spent)}</b></button>`).join('')) : ''}`;
 }
 
@@ -330,6 +369,7 @@ const views = {
     const head = (ic, label) => `<span class="cap3"><span class="pico">${icon(ic)}</span>${label}</span>`;
     return `<div class="home3">
       <section class="sky">${SCENE}<p class="cap">${fr(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p><h2>${hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour'}</h2></section>
+      ${ecoAsk()}
       ${quickAdd()}
       ${go('budget', 'pay wide', 'Budget', `${head('budget', 'Budget de ' + fr(m + '-15', { month: 'long' }))}<span class="figure" data-k="sal">${now ? eur(now) : 'Profil à importer'}</span><span class="sub3">Il reste <span data-k="sal">${eur(left)}</span></span>${bars ? `<span data-k="sal">${bars}</span>` : ''}`)}
       ${go('today', 'day', 'Jour', `${head('today', 'Jour')}<span class="big3">${p === undefined ? 'Repas à noter' : p === '0' ? 'Pas de repas' : p === '66' ? 'PO' : 'Aude'}</span><span class="week3">${week}</span><span class="sub3">${hrs(L.overtimeTotals(S.overtime.filter(x => x.date.startsWith(m))).done)} sup ce mois</span>`)}
@@ -395,8 +435,9 @@ const views = {
     const income = incomeOf(month).value;
     if (sub === 'fixes') return toggle + head() + debits(income);
     const left = L.round2(income - out - saved);
-    return toggle + head() + `<section class="hero"><p>Il vous reste</p><div class="huge" data-k="sal">${eur(left)}</div>${entered ? '' : income ? `<p class="fine">Calculé avec votre ${incomeOf(month).usual ? 'salaire habituel' : 'paie estimée'}.</p>` : '<p class="fine">Ajoutez votre revenu pour commencer.</p>'}
+    return toggle + head() + ecoAsk() + `<section class="hero"><p>Il vous reste</p><div class="huge" data-k="sal">${eur(left)}</div>${entered ? '' : income ? `<p class="fine">Calculé avec votre ${incomeOf(month).usual ? 'salaire habituel' : 'paie estimée'}.</p>` : '<p class="fine">Ajoutez votre revenu pour commencer.</p>'}
       <div class="trio">${[['Revenus', income], ['Dépenses', out], ['Épargne', saved]].map(([n, v]) => `<div${n === 'Revenus' ? ' data-k="sal"' : ''}><span>${n}</span><b>${eur(v)}</b></div>`).join('')}</div></section>
+      ${savings()}
       ${income ? advice(income, out, saved) + comingMonths() : ''}
       ${block('Autres opérations', list.filter(x => !(x.kind === 'out' && x.rec)).map(x => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), [x.rec ? 'Chaque mois' : fr(x.date), x.status === 'planned' && !x.rec ? 'prévu' : '', x.share !== '' && +x.share !== 100 ? `ma part ${esc(x.share)} %` : ''].filter(Boolean).join(', '), `<span${x.kind === 'in' ? ' data-k="sal"' : ''}>${(x.kind === 'in' ? '+ ' : '− ') + eur(L.share(x) / 100)}</span>`, { in: 'green', out: 'coral', save: 'violet' }[x.kind])).join('') || empty('Ajoutez un revenu ou une dépense.'), btn('edit-money', '', '+ Ajouter', 'add'))}
       ${block('Objectifs', S.goals.map(g => item('edit-goals', g.id, esc(g.label), `<progress max="${+g.target}" value="${+g.saved || 0}"></progress>`, `${eur(+g.saved || 0)} / ${eur(+g.target)}`, 'violet')).join('') || empty('Fixez un objectif d’épargne.'), btn('edit-goals', '', '+ Ajouter', 'add'))}`;
@@ -512,7 +553,7 @@ async function importModel(file) {
     await commit(`Document importé : ${form.sections.reduce((a, x) => a + x.items.length, 0)} lignes.`);
   } catch (e) { toast(e.message || 'Document illisible.'); }
 }
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 /* va rechercher les fichiers en ligne sans toucher aux données ni à l'abonnement aux notifications */
 async function updateApp(b) {
   b.disabled = true; b.textContent = 'Recherche…';
@@ -767,6 +808,7 @@ document.addEventListener('click', async e => {
   else if (act === 'new-ev') form('events', { date: id });
   else if (act === 'new-off') form('off', { date: id });
   else if (act === 'new-debit') form('money', { kind: 'out', cat: 'loyer', rec: true });
+  else if (act === 'eco') ecoForm(id);
   else if (act === 'new-exp') form('money', { kind: 'out', cat: id });
   else if (act === 'step') { const i = $('#dlg [name=h]'); i.value = Math.max(0.5, (+i.value || 0) + +id); }
   else if (act === 'abs') {
@@ -801,6 +843,13 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, { id } = f.dataset, data = Object.fromEntries(new FormData(f));
   let { kind } = f.dataset;
+  if (kind === 'eco') {
+    const amount = String(data.amount || '').replace(/\s|€/g, '').replace(',', '.');
+    if (!/^\d+(\.\d{1,2})?$/.test(amount)) return fail(f, [['amount', 'écris une somme, par exemple 250 (ou 0)']]);
+    const key = 'eco-' + id;
+    S.money = [...S.money.filter(x => x.id !== key), { id: key, kind: 'save', cat: 'autre', label: 'Économies ' + ofMonth(id), amount, date: L.ecoDay(id), rec: false, share: '100', status: 'actual', at: Date.now() }];
+    $('#dlg').close(); return commit('Économies notées.');
+  }
   if (kind === 'rapide') {
     const text = String(data.phrase || '').trim();
     if (!text) return toast('Écris ou dicte une phrase d’abord.');

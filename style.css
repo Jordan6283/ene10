@@ -295,3 +295,8 @@ section.calcard+section{margin-top:26px}
 .euro{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:#ffb51f;color:#2b1c00;font:800 10px/1 -apple-system,system-ui,sans-serif}
 .cal .euro{position:absolute;top:2px;right:2px}
 .legend{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:var(--muted);font-size:.85rem}
+/* mes économies */
+.totals{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 6px}.totals div{background:var(--soft);border-radius:14px;padding:12px;min-width:0}
+.totals span{display:block;font-size:.85rem;color:var(--muted);font-weight:600}.totals b{display:block;font-size:1.4rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+.yhead{display:flex;justify-content:space-between;align-items:center;padding:14px 0 8px;font-weight:800;font-size:1.1rem}
+.charge .cap{text-transform:capitalize}
