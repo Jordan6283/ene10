@@ -5,10 +5,10 @@ const fr = (s, o) => new Date(s + 'T12:00').toLocaleDateString('fr-FR', o || { w
 const eur = n => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const TABS = { home: 'Accueil', today: 'Aujourd’hui', plan: 'Planning', budget: 'Budget', notes: 'Fiches' };
-const TYPES = { rtt: 'RTT', conge: 'Congé', maladie: 'Maladie', perso: 'Rendez-vous perso', pro: 'Rendez-vous pro', formation: 'Formation', heures: 'Heures posées', astreinte: 'Astreinte' };
+const TYPES = { rtt: 'RTT', conge: 'Congé', maladie: 'Maladie', perso: 'Rendez-vous perso', pro: 'Rendez-vous pro', formation: 'Formation', heures: 'Heures posées', astreinte: 'Astreinte', todo: 'À faire' };
 /* budget maximum conseillé par poste, en % de la paie, pour une épargne de 20 % */
 const CATS = { loyer: ['Loyer', 28], courses: ['Courses', 14], resto: ['Restaurant à deux', 5], voiture: ['Voiture', 9], assvoiture: ['Assurance voiture', 4], elec: ['Électricité', 4], eau: ['Eau', 1.5], internet: ['Internet', 1.5], tel: ['Téléphone', 1], croquettes: ['Nourriture du chien', 4], asschien: ['Assurance chien', 2], autre: ['Autre', 6] };
-const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, hideSal: false, hideExp: false, hideAll: false, astreinte: '', ficheTime: '07:40', cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
+const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, hideSal: false, hideExp: false, hideAll: false, astreinte: '', ficheTime: '07:40', summaryTime: '07:00', relayUrl: '', relayCode: '', pushOn: false, pushHide: false, cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
 let S = blank(), db, tab = 'home', day = today(), month = today().slice(0, 7), query = '', favOnly = false, urls = [], sub = 'budget', sel = today(), noteTab = 'fiche', fiche = null, fcat = '', fq = '';
 const upgrade = s => { const b = blank(); return { ...b, ...s, settings: { ...b.settings, ...s.settings } }; };
 
@@ -25,8 +25,46 @@ async function save() {
   try { const s = store('kv', 'readwrite'); s.put(S, 'state'); await done(s); }
   catch (e) { toast('Enregistrement impossible : vérifiez l’espace libre.'); throw e; }
 }
-function toast(t) { $('#msg').textContent = t; $('#msg').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => $('#msg').hidden = true, 3500); }
-async function commit(t) { await save(); render(); if (t) toast(t); }
+function toast(t) {
+  const el = toast.el || (toast.el = $('#msg'));
+  ($('#dlg').open ? $('#dlg') : document.body).append(el); /* sinon le message reste caché derrière la fenêtre */
+  el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 3500);
+}
+async function commit(t) { await save(); render(); if (t) toast(t); syncSoon(); }
+
+/* vraies notifications : le relais les envoie au téléphone même quand ENE10 est fermée */
+async function relay(path, body) {
+  const s = S.settings;
+  let res;
+  try { res = await fetch(s.relayUrl + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + s.relayCode, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); }
+  catch (e) { throw new Error('Relais injoignable : vérifie l’adresse et le réseau.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Le relais a répondu : erreur ' + res.status);
+  return data;
+}
+const subscription = async () => (await (await navigator.serviceWorker.ready).pushManager.getSubscription())?.toJSON();
+async function sync() {
+  if (!S.settings.pushOn) return;
+  const sub = await subscription();
+  if (!sub) throw new Error('Ce téléphone n’est plus abonné : touche de nouveau Activer.');
+  const items = L.notifications({ events: S.events, settings: S.settings, start: S.start, now: Date.now(), fiches: FICHES.map(f => f.titre), types: TYPES });
+  await relay('/sync', { sub, items });
+  S.settings.pushSync = Date.now(); await save();
+}
+function syncSoon() {
+  clearTimeout(syncSoon.t);
+  syncSoon.t = setTimeout(() => sync().catch(e => toast('Notifications non mises à jour. ' + e.message)), 1500);
+}
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) throw new Error('Ouvre ENE10 depuis son icône sur l’écran d’accueil (iPhone à partir d’iOS 16.4).');
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications refusées : autorise ENE10 dans les Réglages de l’iPhone, rubrique Notifications.');
+  const { key } = await relay('/key');
+  const reg = await navigator.serviceWorker.ready;
+  await (await reg.pushManager.getSubscription())?.unsubscribe();
+  await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) });
+  S.settings.pushOn = true;
+  await sync();
+}
 
 const ICON = {
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
@@ -49,7 +87,7 @@ const select = (label, name, o, v) => `<label>${label}<select name="${name}">${o
 const head = () => `<div class="month">${btn('month', -1, '‹')}<span>${fr(month + '-01', { month: 'long', year: 'numeric' })}</span>${btn('month', 1, '›')}</div>`;
 const block = (title, body, action = '') => `<section><div class="title"><h2>${title}</h2>${action}</div>${body}</section>`;
 const empty = t => `<p class="empty">${t}</p>`;
-const TONE = { rtt: 'violet', conge: 'green', maladie: 'coral', perso: 'sun', pro: 'blue', formation: 'blue', heures: 'cyan', astreinte: 'coral' };
+const TONE = { todo: 'sun',  rtt: 'violet', conge: 'green', maladie: 'coral', perso: 'sun', pro: 'blue', formation: 'blue', heures: 'cyan', astreinte: 'coral' };
 const hrs = h => String(h).replace('.', ',') + ' h';
 const eventItem = e => item('edit-events', e.id, esc(e.title || TYPES[e.type]) + (e.type === 'heures' ? ' : ' + esc(hrs(e.h)) : ''), esc([fr(e.date), e.start && e.start.replace(':', ' h '), TYPES[e.type]].filter(Boolean).join(', ')), '', TONE[e.type]);
 
@@ -206,18 +244,9 @@ function openFiche(i) {
   dialog(`<article><p class="empty">Fiche ${i + 1} sur ${FICHES.length}</p><h2>${f.titre}</h2>${f.parties.map(([t, x], n) => `<details class="part"${n ? '' : ' open'}><summary>${t}</summary><p>${x}</p></details>`).join('')}<p class="retenir">${f.retenir}</p><details class="part"><summary>${f.question}</summary><p>${f.reponse}</p></details><p class="empty">${f.source}</p></article><button class="main wide" data-act="lue" data-id="${i}">J’ai lu</button><button class="wide" data-act="close">Fermer</button>`);
   $('#dlg').scrollTop = 0;
 }
-/* un rappel dans le Calendrier pour chaque jour travaillé des 12 prochains mois */
-function rappelFiches() {
-  const time = (S.settings.ficheTime || '07:40').replace(':', '') + '00', stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z', ev = [];
-  for (let d = today(); d <= L.addDays(today(), 365); d = L.addDays(d, 1)) {
-    if (!L.isWorkday(d, S.events)) continue;
-    ev.push('BEGIN:VEVENT', `UID:fiche-${d}@ene10`, 'DTSTAMP:' + stamp, `DTSTART:${d.replace(/-/g, '')}T${time}`, 'DURATION:PT10M', 'SUMMARY:ENE10 : ta fiche du jour', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Ta fiche du jour t’attend dans ENE10', 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
-  }
-  share('ene10-rappels.ics', 'text/calendar', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ENE10//FR', ...ev, 'END:VCALENDAR'].join('\r\n'));
-}
 
 /* scène de l'accueil : un poste source */
-const SCENE = `<svg class="scene" viewBox="0 0 360 150" preserveAspectRatio="xMidYMax slice" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+const SCENE = `<svg class="scene" viewBox="0 0 360 150" preserveAspectRatio="xMaxYMax meet" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
   <circle cx="304" cy="40" r="17" fill="#97c11f"/><circle cx="304" cy="40" r="28" fill="#97c11f" opacity=".18"/>
   <path d="M0 136c60-26 118-6 178-14s112-30 182-12v40H0z" fill="#fff" opacity=".08"/>
   <path d="M-4 66C40 92 92 92 134 62M186 62c38 30 86 32 122 14M134 80c-44 30-92 30-138 8" stroke="#fff" stroke-width="1.2" opacity=".45"/>
@@ -241,7 +270,11 @@ function markSums(root) {
     parts.append(text.slice(at)); node.replaceWith(parts);
   }
 }
-new MutationObserver(() => { for (const el of [$('#view'), $('#dlg'), $('#msg')]) markSums(el); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+new MutationObserver(() => { for (const el of [$('#view'), $('#dlg'), $('#msg')]) if (el) markSums(el); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+const quickAdd = () => `<form class="quickadd" data-kind="rapide" novalidate><input name="phrase" enterkeyhint="done" autocomplete="off" aria-label="Ajouter en une phrase" placeholder="Dentiste mardi 14h, rappel la veille"><button class="main" aria-label="Ajouter">+</button></form>`;
+/* choses à faire : en retard, aujourd'hui et les 7 prochains jours */
+const todos = () => L.expand(S.events.filter(e => e.type === 'todo'), L.addDays(today(), -30), L.addDays(today(), 7)).filter(e => !(e.doneDates || []).includes(e.date));
+const todoItem = e => `<div class="todo"><button class="tick" data-act="done" data-id="${esc(e.id)}|${e.date}" aria-label="Marquer comme fait"></button>${item('edit-events', e.id, esc(e.title || 'À faire'), esc([e.date === today() ? 'Aujourd’hui' : fr(e.date), e.start && e.start.replace(':', ' h '), e.date < today() ? 'en retard' : ''].filter(Boolean).join(', ')), '', e.date < today() ? 'coral' : 'sun')}</div>`;
 const views = {
   home() {
     const t = today(), m = t.slice(0, 7), hour = new Date().getHours();
@@ -259,6 +292,7 @@ const views = {
     const head = (ic, label) => `<span class="cap3"><span class="pico">${icon(ic)}</span>${label}</span>`;
     return `<div class="home3">
       <section class="sky">${SCENE}<p class="cap">${fr(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p><h2>${hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour'}</h2></section>
+      ${quickAdd()}
       ${go('budget', 'pay wide', 'Budget', `${head('budget', 'Budget de ' + fr(m + '-15', { month: 'long' }))}<span class="figure" data-k="sal">${now ? eur(now) : 'Profil à importer'}</span><span class="sub3">Il reste <span data-k="sal">${eur(left)}</span></span>${bars ? `<span data-k="sal">${bars}</span>` : ''}`)}
       ${go('today', 'day', 'Jour', `${head('today', 'Jour')}<span class="big3">${p === undefined ? 'Repas à noter' : p === '0' ? 'Pas de repas' : p === '66' ? 'PO' : 'Aude'}</span><span class="week3">${week}</span><span class="sub3">${hrs(L.overtimeTotals(S.overtime.filter(x => x.date.startsWith(m))).done)} sup ce mois</span>`)}
       ${go('plan', 'cal', 'Planning', `${head('plan', 'Planning')}${next ? `<span class="leaf"><b>${+next.date.slice(8)}</b><em>${fr(next.date, { month: 'short' })}</em></span><span class="sub3 clip">${esc(next.title || TYPES[next.type])}</span>` : '<span class="big3">Rien de prévu</span>'}<span class="chips">${chips}</span>`)}
@@ -285,7 +319,8 @@ const views = {
       <div class="stats"><div class="stat sun"><b>${n66 + n11}</b><span>repas ce mois</span><small>${n66} PO, ${n11} Aude</small></div>
       <div class="stat blue"><b>${L.overtimeTotals(S.overtime.filter(x => x.date.startsWith(m))).done.toLocaleString('fr-FR')} h</b><span>sup ce mois</span></div></div>
       ${block('Heures sup', [...S.overtime].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3).map(x => item('edit-overtime', x.id, `${String(x.h).replace('.', ',')} h`, fr(x.date), '', 'blue')).join('') || empty('Notez vos heures dès que vous les faites.'), btn('edit-overtime', '', '+ Ajouter', 'add'))}
-      ${block('Cette semaine', soon.map(eventItem).join('') || empty('Rien de prévu.'), btn('edit-events', '', '+ Ajouter', 'add'))}`;
+      ${block('À faire', todos().map(todoItem).join('') || empty('Rien à faire. Dis-le en une phrase ci-dessous.'))}${quickAdd()}
+      ${block('Cette semaine', soon.filter(e => e.type !== 'todo').map(eventItem).join('') || empty('Rien de prévu.'), btn('edit-events', '', '+ Ajouter', 'add'))}`;
   },
   plan() {
     const [y, m] = month.split('-').map(Number), len = new Date(y, m, 0).getDate(), first = (new Date(y, m - 1, 1).getDay() + 6) % 7;
@@ -301,7 +336,7 @@ const views = {
     const dayList = list.filter(e => e.date === sel), clashes = [y, y + 1].flatMap(a => L.fridayClashes(S.events, a)).filter(c => c.date >= today()), conf = L.conflicts(list);
     const quick = (type, label) => { const on = dayList.some(e => e.type === type); return `<button data-act="abs" data-id="${type}" class="${TONE[type]} ${on ? 'on' : ''}" aria-pressed="${on}">${label}</button>`; };
     const next = L.expand(S.events, today(), L.addDays(today(), 60)).filter(e => !L.ABSENCES.includes(e.type)).slice(0, 5);
-    return `<section class="calcard">${head()}<div class="cal">${cells}</div></section>
+    return `${quickAdd()}<section class="calcard">${head()}<div class="cal">${cells}</div></section>
       <section><div class="title"><h2 class="cap">${fr(sel, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div>${h[sel] ? `<p class="empty">${h[sel]}</p>` : ''}
       <div class="quick">${quick('conge', 'Congé')}${quick('rtt', 'RTT')}${quick('maladie', 'Maladie')}</div>
       <button class="wide ${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? 'main' : ''}" data-act="astreinte" data-k="sal">${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? `Semaine d’astreinte, environ ${eur(astValue(L.mondayOf(sel)))}` : 'Je suis d’astreinte cette semaine'}</button>
@@ -311,7 +346,7 @@ const views = {
       ${clashes.map(c => `<section class="notice">Vendredi férié sur un RTT : ${fr(c.date, { day: 'numeric', month: 'long', year: 'numeric' })}, ${c.name}</section>`).join('')}
       ${conf.map(([a, b]) => `<section class="notice">Conflit le ${fr(a.date)} : ${esc(a.title || TYPES[a.type])} et ${esc(b.title || TYPES[b.type])}</section>`).join('')}
       ${leave()}${next.length ? block('À venir', next.map(eventItem).join('')) : ''}
-      ${btn('ics', '', 'Exporter vers Calendrier Apple', 'wide')}`;
+      ${btn('ics', '', 'Tout mettre dans le Calendrier de l’iPhone', 'wide')}`;
   },
   budget() {
     const toggle = `<div class="toggle three">${[['budget', 'Résumé'], ['fixes', 'Prélèvements'], ['paie', 'Paie']].map(([k, l]) => btn('sub', k, l, sub === k ? 'on' : '')).join('')}</div>`;
@@ -335,7 +370,7 @@ const views = {
         <div class="filters">${[['', 'Toutes'], ...CATF].map(([k, n]) => btn('fcat', k, n, fcat === k ? 'on' : '')).join('')}</div>
         ${block('Fiche du jour', i === null ? empty('Pas de fiche aujourd’hui : jour non travaillé.') : ficheItem(i))}
         <div id="flist">${ficheList()}</div>
-        ${block(`Rappel à ${h}`, empty(`${(S.lues || []).length} fiches lues sur ${FICHES.length}. Ajoutez les rappels des jours travaillés à votre calendrier.`) + btn('rappel', '', 'Ajouter les rappels', 'main wide'))}`;
+        ${block(`Rappel à ${h}`, empty(`${(S.lues || []).length} fiches lues sur ${FICHES.length}.`) + `<button class="wide" data-act="spage" data-id="rappels">Régler les notifications</button>`)}`;
     }
     return toggle + `<input class="search" type="search" placeholder="Rechercher" aria-label="Rechercher" value="${esc(query)}" data-input="q">
       <div class="chips"><label><input type="checkbox" data-change="fav"${favOnly ? ' checked' : ''}> Favoris</label>${btn('edit-notes', '', '+ Nouvelle note', 'add')}</div><div id="list">${noteList()}</div>`;
@@ -378,17 +413,62 @@ const FORMS = {
   }],
   overtime: ['Heures sup', x => `<div class="stepper"><button type="button" data-act="step" data-id="-0.5" aria-label="Moins">−</button><label><input name="h" type="number" inputmode="decimal" min="0.25" step="0.25" value="${esc(x.h || 1)}" required aria-label="Nombre d’heures"> h</label><button type="button" data-act="step" data-id="0.5" aria-label="Plus">+</button></div>` + field('Jour', 'date', 'date', x.date || today(), 'required')],
   off: ['Poser des heures', x => `<div class="stepper"><button type="button" data-act="step" data-id="-0.5" aria-label="Moins">−</button><label><input name="h" type="number" inputmode="decimal" min="0.25" step="0.25" value="${esc(x.h || 1)}" required aria-label="Nombre d’heures"> h</label><button type="button" data-act="step" data-id="0.5" aria-label="Plus">+</button></div>` + field('Jour', 'date', 'date', x.date || today(), 'required') + field('À partir de (facultatif)', 'start', 'time', x.start) + field('Motif (facultatif)', 'title', 'text', x.title)],
-  events: ['Planning', x => select('Type', 'type', TYPES, x.type || 'perso') + field('Titre', 'title', 'text', x.title) + field('Jour', 'date', 'date', x.date || today(), 'required') + field('Heure', 'start', 'time', x.start) + `<details${x.end || x.stop || x.repeat ? ' open' : ''}><summary>Plus d’options</summary><div class="two">` + field('Jusqu’au', 'end', 'date', x.end) + field('Heure de fin', 'stop', 'time', x.stop) + select('Répétition', 'repeat', { '': 'Aucune', w: 'Chaque semaine', '2w': 'Toutes les 2 semaines', m: 'Chaque mois', y: 'Chaque année' }, x.repeat) + field('Répéter jusqu’au', 'until', 'date', x.until) + '</div></details>'],
+  events: ['Planning', x => eventForm(x)],
   money: ['Opération', x => select('Type', 'kind', { out: 'Dépense', in: 'Revenu', save: 'Épargne' }, x.kind) + `<div id="catRow"${x.kind && x.kind !== 'out' ? ' hidden' : ''}>` + select('Poste', 'cat', Object.fromEntries(Object.entries(CATS).map(([k, v]) => [k, v[0]])), x.cat || (x.id ? 'autre' : 'courses')) + '</div>' + field('Montant (€)', 'amount', 'number', x.amount, 'min="0" step="0.01" inputmode="decimal" required') + '<p id="warn" class="warnbox" role="alert" hidden></p>' + field('Note (facultatif)', 'label', 'text', x.label) + '<label><input type="checkbox" name="rec"' + (x.rec ? ' checked' : '') + '> Tous les mois</label><details><summary>Plus d’options</summary><div class="two">' + field('Date', 'date', 'date', x.date || (month === today().slice(0, 7) ? today() : month + '-01'), 'required') + field('Ma part (%)', 'share', 'number', x.share ?? S.settings.myShare, 'min="0" max="100" step="0.01"') + select('État', 'status', { actual: 'Réalisé', planned: 'Prévu' }, x.status) + field('Dernier mois', 'end', 'month', x.end) + '</div></details>'],
   goals: ['Objectif', x => field('Nom', 'label', 'text', x.label, 'required') + field('Montant visé (€)', 'target', 'number', x.target, 'min="1" step="0.01" required') + field('Déjà épargné (€)', 'saved', 'number', x.saved, 'min="0" step="0.01"')],
   notes: ['Note', x => field('Titre', 'title', 'text', x.title, 'required') + field('Poste source ou sujet', 'folder', 'text', x.folder) + `<label>Texte (pour dicter, touchez le micro du clavier)<textarea name="text" rows="6">${esc(x.text)}</textarea></label><label>Photo ou PDF<input type="file" name="upload" accept="image/*,application/pdf"></label><label><input type="checkbox" name="fav"${x.fav ? ' checked' : ''}>Favori</label>`],
   career: ['Situation salariale', x => field('Date d’effet', 'date', 'date', x.date, 'required') + '<div class="two">' + field('NR', 'nr', 'text', x.nr) + field('GF', 'gf', 'text', x.gf) + field('Échelon', 'echelon', 'text', x.echelon) + field('Salaire de base mensuel (€)', 'base', 'number', x.base, 'step="0.01"') + field('Taux horaire (€)', 'th', 'number', x.th, 'step="0.01"') + field('Majoration résidentielle (%)', 'mr', 'number', x.mr, 'step="0.1"') + field('Temps de travail (%)', 'rate', 'number', x.rate, 'min="0" max="100"') + '</div>' + field('Commentaire', 'note', 'text', x.note)]
 };
+/* choix en pastilles */
+const pills = (legend, name, type, list, on) => `<fieldset class="pills"><legend>${legend}</legend>${list.map(([v, t]) => `<label><input type="${type}" name="${name}" value="${v}"${on.includes(v) ? ' checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>`;
+const ALERTS = [['0', 'À l’heure'], ['15', '15 min'], ['60', '1 heure'], ['120', '2 heures'], ['1440', '1 jour'], ['10080', '1 semaine']];
+const alertName = m => (ALERTS.find(a => a[0] === m) || [0, m % 1440 === 0 ? m / 1440 + ' jours' : m % 60 === 0 ? m / 60 + ' heures' : m + ' min'])[1];
+const alertsOf = e => e.alerts || (L.ABSENCES.includes(e.type) ? [] : ['1440']);
+function eventForm(x) {
+  const type = x.type || 'perso', alerts = x.id || x.alerts ? alertsOf(x) : [type === 'todo' ? '0' : '1440'];
+  const types = ['perso', 'pro', 'formation', 'todo', 'conge', 'rtt', 'maladie'].map(k => [k, TYPES[k].replace('Rendez-vous', 'RDV')]);
+  const extra = alerts.filter(a => !ALERTS.some(b => b[0] === a)).map(a => [a, alertName(+a)]);
+  return (x.understood ? `<p class="understood">${esc(x.understood)}</p>` : '') + pills('Quoi', 'type', 'radio', types, [type])
+    + field('Titre', 'title', 'text', x.title, 'placeholder="Dentiste, rappeler le garage…"')
+    + `<div class="two">${field('Jour', 'date', 'date', x.date || today(), 'required')}${field('Heure (facultatif)', 'start', 'time', x.start)}</div>`
+    + `<div class="days">${[['0', 'Aujourd’hui'], ['1', 'Demain'], ['7', 'Dans 1 semaine']].map(([n, t]) => `<button type="button" data-act="inday" data-id="${n}">${t}</button>`).join('')}</div>`
+    + pills('Me prévenir avant', 'alert', 'checkbox', [...ALERTS, ...extra], alerts)
+    + pills('Répéter', 'repeat', 'radio', [['', 'Non'], ['d', 'Chaque jour'], ['wd', 'Lundi au vendredi'], ['w', 'Semaine'], ['2w', '2 semaines'], ['m', 'Mois'], ['y', 'An']], [x.repeat || ''])
+    + `<details${x.end || x.stop || x.until ? ' open' : ''}><summary>Fin et durée</summary><div class="two">` + field('Dure jusqu’au', 'end', 'date', x.end) + field('Heure de fin', 'stop', 'time', x.stop) + field('Répéter jusqu’au', 'until', 'date', x.until) + '</div></details>';
+}
+/* ce qui empêche d'enregistrer est écrit sous le champ et au-dessus des boutons */
+function fail(f, list) {
+  f.querySelectorAll('.err, .errbox').forEach(e => e.remove());
+  f.querySelectorAll('.bad-field').forEach(e => e.classList.remove('bad-field'));
+  if (!list.length) return false;
+  const lines = list.map(([name, why]) => {
+    const el = f.elements[name], box = el?.closest?.('label') || el?.closest?.('fieldset');
+    let title = name;
+    if (box) {
+      title = (box.querySelector('legend')?.textContent || [...box.childNodes].filter(n => n.nodeType === 3 || n.tagName === 'SPAN').map(n => n.textContent).join('') || el.getAttribute('aria-label') || name).trim();
+      box.classList.add('bad-field'); box.insertAdjacentHTML('beforeend', `<small class="err">${esc(why)}</small>`);
+      let d = box.closest('details'); if (d) d.open = true;
+    }
+    return `${title} : ${why}`;
+  });
+  const summary = `<div class="errbox" role="alert"><b>Impossible d’enregistrer</b>${lines.map(l => `<span>${esc(l)}</span>`).join('')}</div>`;
+  const actions = f.querySelector('.actions') || f.querySelector('button.main');
+  actions.insertAdjacentHTML('beforebegin', summary);
+  f.querySelector('.bad-field')?.scrollIntoView({ block: 'center' });
+  return true;
+}
+function problems(f) {
+  return [...f.elements].filter(el => el.name && !el.validity.valid).map(el => {
+    const v = el.validity;
+    return [el.name, v.badInput ? 'saisie non reconnue' : v.valueMissing ? 'à remplir' : v.rangeUnderflow ? `le minimum est ${el.min}` : v.rangeOverflow ? `le maximum est ${el.max}` : v.stepMismatch ? 'trop de décimales ou pas non accepté' : 'valeur non acceptée'];
+  });
+}
+document.addEventListener('input', e => { const box = e.target.closest?.('.bad-field'); if (box) { box.classList.remove('bad-field'); box.querySelector('.err')?.remove(); box.closest('form').querySelector('.errbox')?.remove(); } });
 function dialog(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d.showModal(); if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) document.activeElement.blur(); }
 function form(kind, item) {
   if (kind === 'events' && item.type === 'heures') kind = 'off';
   const [title, body] = FORMS[kind], list = kind === 'off' ? 'events' : kind;
-  dialog(`<h2>${title}</h2><form data-kind="${kind}" data-id="${esc(item.id || '')}">${body(item)}<div class="actions"><button type="button" data-act="close">Annuler</button><button class="main">Enregistrer</button></div>${item.id && kind !== 'pay' ? `<button type="button" class="danger" data-act="del-${list}" data-id="${esc(item.id)}">Supprimer</button>` : ''}</form>`);
+  dialog(`<h2>${title}</h2><form novalidate data-kind="${kind}" data-id="${esc(item.id || '')}">${body(item)}<div class="actions"><button type="button" data-act="close">Annuler</button><button class="main">Enregistrer</button></div>${item.id && kind !== 'pay' ? `<button type="button" class="danger" data-act="del-${list}" data-id="${esc(item.id)}">Supprimer</button>` : ''}</form>`);
 }
 /* réglages : un menu, puis une page par sujet */
 function settings(page) {
@@ -397,10 +477,17 @@ function settings(page) {
   const group = (title, body) => `<fieldset><legend>${title}</legend>${body}</fieldset>`;
   const two = body => `<div class="two">${body}</div>`;
   const sheet = (title, body) => dialog(`<div class="shead">${btn('spage', '', '‹ Retour', 'back')}<h2>${title}</h2></div>${body}`);
-  const formPage = (title, body) => sheet(title, `<form data-kind="settings">${body}<button class="main wide">Enregistrer</button></form>`);
+  const formPage = (title, body) => sheet(title, `<form novalidate data-kind="settings">${body}<button class="main wide">Enregistrer</button></form>`);
   if (page === 'profil') return sheet('Mon profil', group('Fichier de profil', '<label>Importer mon profil<input type="file" data-change="profile" accept=".json,application/json"></label>')
     + group('Ma situation salariale', [...S.career].sort((a, b) => b.date.localeCompare(a.date)).map(c => item('edit-career', c.id, 'Depuis le ' + fr(c.date, { day: 'numeric', month: 'long', year: 'numeric' }), esc(`NR ${c.nr || '?'}, GF ${c.gf || '?'}, échelon ${c.echelon || '?'}`), '', 'blue')).join('') + btn('edit-career', '', '+ Ajouter', 'add')));
-  if (page === 'rappels') return formPage('Rappels', group('Heures des rappels', two(field('Repas', 'panierTime', 'time', s.panierTime, 'required') + field('Heures sup', 'hoursTime', 'time', s.hoursTime, 'required') + field('Fiche du jour', 'ficheTime', 'time', s.ficheTime))) + group('Suivi', field('Suivre les jours depuis le', 'start', 'date', S.start, 'required')));
+  if (page === 'rappels') return sheet('Notifications',
+    `<form novalidate data-kind="push">` + group('Mon relais', field('Adresse', 'relayUrl', 'url', s.relayUrl, 'placeholder="https://ene10.ton-nom.workers.dev" autocapitalize="off" autocorrect="off" required') + field('Code secret', 'relayCode', 'password', s.relayCode, 'autocomplete="off" required'))
+    + `<p class="state">${s.pushOn ? 'Notifications activées sur ce téléphone' + (s.pushSync ? ', à jour le ' + new Date(s.pushSync).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '') : 'Notifications pas encore activées'}</p>`
+    + `<button class="main wide">${s.pushOn ? 'Réactiver' : 'Activer les notifications'}</button></form>`
+    + (s.pushOn ? btn('pushtest', '', 'Envoyer un essai', 'wide') + btn('pushoff', '', 'Désactiver', 'wide') : '')
+    + `<form novalidate data-kind="settings">` + group('À quelle heure', two(field('Résumé de la journée', 'summaryTime', 'time', s.summaryTime) + field('Fiche à lire', 'ficheTime', 'time', s.ficheTime) + field('Repas', 'panierTime', 'time', s.panierTime, 'required') + field('Heures sup', 'hoursTime', 'time', s.hoursTime, 'required')) + `<label><input type="checkbox" name="pushHide" value="1"${s.pushHide ? ' checked' : ''}> Ne pas envoyer les titres au relais (seulement « RDV perso », « Formation »…)</label>`)
+    + group('Suivi', field('Suivre les jours depuis le', 'start', 'date', S.start, 'required')) + `<button class="main wide">Enregistrer</button></form>`
+    + group('Sans relais', `<p class="empty">Ajoute les rappels des 3 prochains mois dans le Calendrier de l’iPhone.</p>${btn('rappel', '', 'Passer par le Calendrier', 'wide')}`));
   if (page === 'travail') return formPage('Repas, congés et RTT', group('Repas', two(field('Repas PO (€)', 'p66', 'number', s.p66, 'step="0.01"') + field('Repas Aude (€)', 'p11', 'number', s.p11, 'step="0.01"') + field('Part soumise par repas (€)', 'meal613', 'number', s.meal613, 'step="0.01"')))
     + group('Astreinte', field('Montant réel par semaine (€)', 'astreinte', 'number', s.astreinte, 'step="0.01" placeholder="Calcul automatique"') + '<p class="empty">Vide : calcul selon la circulaire Pers. 530. Les heures d’intervention se notent en heures sup.</p>')
     + group('Congés', two(field('Jours par période', 'cpQuota', 'number', s.cpQuota) + field('Déjà pris', 'cpUsed', 'number', s.cpUsed, 'step="0.5"')))
@@ -414,7 +501,7 @@ function settings(page) {
     <div class="look">${look}</div>
     <div class="slist masks">${[['hideSal', 'Flouter le salaire', 'Paie, revenus et reste'], ['hideExp', 'Flouter les dépenses', 'Dépenses, épargne et objectifs'], ['hideAll', 'Flouter toutes les sommes', 'Tout ce qui est en euros']].map(([k, t, d]) => `<button class="srow" data-act="mask" data-id="${k}" aria-pressed="${!!s[k]}"><span><b>${t}</b><small>${d}</small></span><i class="switch"></i></button>`).join('')}</div>
     <div class="slist">${row('profil', 'notes', 'Mon profil', career ? esc(`GF ${career.gf || '?'}, NR ${career.nr || '?'}`) : 'À importer')}
-    ${row('rappels', 'today', 'Rappels', esc(`Repas ${s.panierTime}, fiche ${s.ficheTime}`))}
+    ${row('rappels', 'today', 'Notifications', esc(s.pushOn ? `Activées, résumé ${s.summaryTime}, fiche ${s.ficheTime}` : 'À activer'))}
     ${row('travail', 'plan', 'Repas, congés et RTT', esc([s.cpQuota && s.cpQuota + ' congés', s.rttQuota && s.rttQuota + ' RTT par cycle'].filter(Boolean).join(', ') || 'Montants et compteurs'))}
     ${row('budget', 'budget', 'Budget', esc(`Épargne ${s.saveRate} %, ma part ${s.myShare} %`))}
     ${row('donnees', 'gear', 'Sauvegarde', 'Sauvegarder ou restaurer')}</div>`);
@@ -427,15 +514,46 @@ async function share(name, type, content) {
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') toast('Partage impossible.'); } return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-function ics() {
+/* agenda : un événement par élément, avec répétition et rappels */
+function vevent(e, stamp) {
   const txt = s => String(s).replace(/([\\;,])/g, '\\$1').replace(/\r?\n/g, '\\n'), d = s => s.replace(/-/g, ''), t = s => s.replace(':', '') + '00';
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
-  const ev = L.expand(S.events, today(), L.addDays(today(), 365)).flatMap(e => ['BEGIN:VEVENT', `UID:${e.id}-${e.date}@ene10`, 'DTSTAMP:' + stamp,
-    ...(e.start ? [`DTSTART:${d(e.date)}T${t(e.start)}`, `DTEND:${d(e.date)}T${t(e.stop && e.stop > e.start ? e.stop : e.start)}`] : [`DTSTART;VALUE=DATE:${d(e.date)}`, `DTEND;VALUE=DATE:${d(L.addDays(e.date, 1))}`]),
-    'SUMMARY:' + txt(e.title || TYPES[e.type]),
-    ...(L.ABSENCES.includes(e.type) ? [] : ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + txt(e.title || TYPES[e.type]), 'TRIGGER:-P1D', 'END:VALARM']), 'END:VEVENT']);
-  if (!ev.length) return toast('Rien à exporter.');
-  share('ene10.ics', 'text/calendar', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ENE10//FR', ...ev, 'END:VCALENDAR'].join('\r\n'));
+  const name = txt(e.title || TYPES[e.type]), last = e.end && e.end > e.date ? e.end : e.date;
+  const rule = { d: 'FREQ=DAILY', wd: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', w: 'FREQ=WEEKLY', '2w': 'FREQ=WEEKLY;INTERVAL=2', m: 'FREQ=MONTHLY', y: 'FREQ=YEARLY' }[e.repeat];
+  return ['BEGIN:VEVENT', `UID:${e.id}@ene10`, 'DTSTAMP:' + stamp,
+    ...(e.start ? [`DTSTART:${d(e.date)}T${t(e.start)}`, `DTEND:${d(last)}T${t(e.stop && (e.stop > e.start || last > e.date) ? e.stop : e.start)}`] : [`DTSTART;VALUE=DATE:${d(e.date)}`, `DTEND;VALUE=DATE:${d(L.addDays(last, 1))}`]),
+    ...(rule ? [`RRULE:${rule}${e.until ? `;UNTIL=${d(e.until)}${e.start ? 'T235959' : ''}` : ''}`] : []),
+    'SUMMARY:' + name,
+    ...alertsOf(e).flatMap(a => { const m = e.start ? -a : 480 - a; /* sans heure : calé sur 8 h */
+      return ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + name, `TRIGGER:${m < 0 ? '-' : ''}PT${Math.abs(m)}M`, 'END:VALARM']; }),
+    'END:VEVENT'];
+}
+const stampNow = () => new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+const vcal = lines => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ENE10//FR', ...lines, 'END:VCALENDAR'].join('\r\n');
+/* l'iPhone n'ouvre pas Calendrier depuis le menu Partager : on lui sert une vraie adresse .ics, gardée sur l'appareil */
+let agenda = '';
+async function toCalendar(text, title) {
+  agenda = text;
+  let link = '';
+  if (navigator.serviceWorker?.controller && window.caches) {
+    await (await caches.open('ene10-agenda')).put('agenda.ics', new Response(text, { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } }));
+    link = `<a class="bigbtn" href="agenda.ics?${Date.now()}" data-act="opened">Ouvrir dans Calendrier</a><p class="empty">Sur l’iPhone, touche « Tout ajouter ». Les notifications viennent ensuite du Calendrier, même quand ENE10 est fermée.</p>`;
+  }
+  dialog(`<h2>${esc(title)}</h2>${link}<button class="wide ${link ? '' : 'main'}" data-act="sharecal">${link ? 'Ça ne s’ouvre pas : partager le fichier' : 'Partager le fichier agenda'}</button><button class="wide" data-act="close">Fermer</button>`);
+}
+const offerCalendar = (events, title) => toCalendar(vcal(events.flatMap(e => vevent(e, stampNow()))), title);
+function ics() {
+  const list = S.events.filter(e => L.occurrences(e, today(), L.addDays(today(), 365)).length);
+  if (!list.length) return toast('Rien à exporter : ajoute d’abord un rendez-vous.');
+  offerCalendar(list, `${list.length} élément(s) à ajouter`);
+}
+/* repas, heures sup et fiche : une notification par jour travaillé des 3 prochains mois */
+function rappelFiches() {
+  const stamp = stampNow(), ev = [], s = S.settings;
+  const list = [['repas', s.panierTime || '15:30', 'ENE10 : note ton repas'], ['heures', s.hoursTime || '16:50', 'ENE10 : des heures sup aujourd’hui ?'], ['fiche', s.ficheTime || '07:40', 'ENE10 : ta fiche du jour']];
+  for (let d = today(); d <= L.addDays(today(), 92); d = L.addDays(d, 1)) {
+    if (L.isWorkday(d, S.events)) for (const [k, time, title] of list) ev.push(...vevent({ id: k + '-' + d, type: 'perso', title, date: d, start: time, alerts: ['0'] }, stamp));
+  }
+  toCalendar(vcal(ev), 'Rappels des 3 prochains mois');
 }
 const dataURL = blob => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
 async function backup() {
@@ -494,6 +612,8 @@ document.addEventListener('click', async e => {
   else if (act === 'theme') { S.settings.theme = S.settings.theme === 'dark' ? '' : 'dark'; commit(); }
   else if (act === 'fcat') { fcat = id; render(); }
   else if (act === 'rappel') rappelFiches();
+  else if (act === 'pushtest') subscription().then(sub => relay('/test', { sub })).then(() => toast('Essai envoyé : regarde tes notifications.'), e => toast(e.message));
+  else if (act === 'pushoff') { S.settings.pushOn = false; subscription().then(sub => sub && relay('/sync', { sub, items: [] })).catch(() => {}).then(async () => { await save(); render(); settings('rappels'); }); }
   else if (act === 'ntab') { noteTab = id; render(); }
   else if (act === 'fiche') openFiche(+id);
   else if (act === 'lue') { S.lues = [...new Set([...(S.lues || []), +id])]; $('#dlg').close(); commit('Bien joué.'); }
@@ -511,6 +631,10 @@ document.addEventListener('click', async e => {
     navigator.vibrate?.(10); commit();
   }
   else if (act === 'ics') ics();
+  else if (act === 'sharecal') share('ene10.ics', 'text/calendar', agenda);
+  else if (act === 'opened') setTimeout(() => $('#dlg').close(), 800);
+  else if (act === 'inday') $('#dlg [name=date]').value = L.addDays(today(), +id);
+  else if (act === 'done') { const [eid, date] = id.split('|'), e = S.events.find(x => x.id === eid); if (e) { e.doneDates = [...(e.doneDates || []), date]; commit('Fait.'); } }
   else if (act === 'backup') backup();
   else if (act === 'csv') share('ene10.csv', 'text/csv', '\ufeffDate;Panier;Effectuées;Déclarées;Payées;Récupérées\n' + [...new Set([...Object.keys(S.paniers), ...S.overtime.map(o => o.date)])].sort().map(d => { const o = L.overtimeTotals(S.overtime.filter(x => x.date === d)); return [d, S.paniers[d] === undefined ? '' : S.paniers[d] === '0' ? 'aucun' : S.paniers[d] === '66' ? 'PO' : 'Aude', o.done, o.declared, o.paid, o.recovered].join(';'); }).join('\n'));
   else if (act === 'open') { const f = await req(store('files').get(id)); if (!f) return toast('Fichier introuvable.'); urls.forEach(URL.revokeObjectURL); const u = URL.createObjectURL(f); urls = [u]; dialog((f.type.startsWith('image/') ? `<img src="${u}" alt="Pièce jointe">` : '<p>Document PDF</p>') + `<p><button data-act="share" data-id="${esc(id)}">Partager ou ouvrir</button> <button data-act="close">Fermer</button></p>`); }
@@ -530,9 +654,30 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, { id } = f.dataset, data = Object.fromEntries(new FormData(f));
   let { kind } = f.dataset;
+  if (kind === 'rapide') {
+    const text = String(data.phrase || '').trim();
+    if (!text) return toast('Écris ou dicte une phrase d’abord.');
+    const q = L.parseQuick(text, today());
+    if (!q.alerts.length) q.alerts = [q.type === 'todo' ? '0' : '1440'];
+    if (L.ABSENCES.includes(q.type)) q.alerts = [];
+    const understood = `J’ai compris : ${fr(q.date)}${q.start ? ' à ' + q.start.replace(':', ' h ') : ''}. Vérifie puis touche Enregistrer.`;
+    f.reset(); return form('events', { ...q, understood });
+  }
+  if (fail(f, problems(f))) return;
+  if (kind === 'events') { data.alerts = new FormData(f).getAll('alert'); delete data.alert; }
   if (kind === 'off') { kind = 'events'; data.type = 'heures'; }
+  if (kind === 'push') {
+    const url = data.relayUrl.trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[a-z0-9.-]+\.workers\.dev$/i.test(url)) return fail(f, [['relayUrl', 'doit ressembler à https://ene10.ton-nom.workers.dev']]);
+    Object.assign(S.settings, { relayUrl: url, relayCode: data.relayCode.trim() }); await save();
+    const b = f.querySelector('button.main'); b.disabled = true; b.textContent = 'Activation…';
+    try { await enablePush(); await save(); render(); settings('rappels'); toast('Notifications activées.'); }
+    catch (err) { b.disabled = false; b.textContent = 'Activer les notifications'; fail(f, [['relayUrl', err.message]]); }
+    return;
+  }
   if (kind === 'settings') {
     const { start, ...rest } = data;
+    if ('summaryTime' in rest) rest.pushHide = !!rest.pushHide;
     if ('lim_loyer' in rest) { const limits = {}; for (const k in CATS) { limits[k] = rest['lim_' + k]; delete rest['lim_' + k]; } rest.limits = limits; }
     Object.assign(S.settings, rest); if (start) S.start = start;
     $('#dlg').close(); return commit('Réglages enregistrés.');
@@ -544,7 +689,15 @@ document.addEventListener('submit', async e => {
     $('#dlg').close(); return commit('Enregistré.');
   }
   const old = S[kind].find(x => x.id === id) || {}, item = { ...old, ...data, id: id || uid() };
-  if (kind === 'events' && item.end && item.end < item.date) return toast('La date de fin précède le début.');
+  if (kind === 'events') {
+    const bad = [];
+    if (data.end && data.end < item.date) bad.push(['end', 'la date de fin est avant le début']);
+    if (data.until && data.until < item.date) bad.push(['until', 'cette date est avant le début']);
+    if (data.stop && !item.start) bad.push(['start', 'à remplir si tu mets une heure de fin']);
+    if (data.stop && item.start && data.stop <= item.start && !(item.end > item.date)) bad.push(['stop', 'l’heure de fin est avant le début']);
+    if (!item.title && ['perso', 'pro', 'todo'].includes(item.type)) bad.push(['title', 'à remplir']);
+    if (fail(f, bad)) return;
+  }
   if (kind === 'money') item.rec = !!data.rec;
   if (kind === 'money' && item.rec) item.status = 'planned';
   if (kind === 'money') { const w = warning(item, id); if (w && f.dataset.confirmed !== w) { f.dataset.confirmed = w; showWarning(f); f.querySelector('.main').textContent = 'Ajouter quand même'; return; } }
@@ -552,7 +705,7 @@ document.addEventListener('submit', async e => {
     item.fav = !!data.fav; item.at = Date.now(); delete item.upload;
     const up = data.upload;
     if (up?.size) {
-      if (up.size > 15e6) return toast('Fichier trop lourd (15 Mo maximum).');
+      if (up.size > 15e6) return fail(f, [['upload', 'fichier trop lourd, 15 Mo maximum']]);
       const s = store('files', 'readwrite'), key = uid(); s.put(up, key); await done(s);
       if (old.file) store('files', 'readwrite').delete(old.file);
       item.file = key; item.fileName = up.name;
@@ -561,6 +714,7 @@ document.addEventListener('submit', async e => {
   S[kind] = [...S[kind].filter(x => x.id !== item.id), item];
   $('#dlg').close(); await commit('Enregistré.');
   if (kind === 'career') settings();
+  if (kind === 'events' && item.alerts?.length) offerCalendar([item], `${item.title || TYPES[item.type]} est enregistré`);
 });
 function showWarning(f) {
   const data = Object.fromEntries(new FormData(f)), w = warning(data, f.dataset.id), box = f.querySelector('#warn');
@@ -592,8 +746,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) tick
     db = await open();
     const saved = await req(store('kv').get('state'));
     if (saved) S = upgrade(saved); else await save();
+    const go = () => { const to = location.hash.slice(1); if (TABS[to]) { tab = to; day = today(); history.replaceState(null, '', location.pathname); if ($('#dlg').open) $('#dlg').close(); render(); } };
+    addEventListener('hashchange', go); go();
     render();
     navigator.storage?.persist?.();
-    if ('serviceWorker' in navigator) await navigator.serviceWorker.register('sw.js');
+    if ('serviceWorker' in navigator) { await navigator.serviceWorker.register('sw.js'); syncSoon(); }
   } catch (e) { if (!db) $('#view').textContent = 'Stockage indisponible. Quittez la navigation privée puis rouvrez.'; }
 })();

@@ -21,10 +21,12 @@
   function occurrences(ev, from, to) {
     const out = [], span = ev.end && ev.end > ev.date ? Math.round((at(ev.end) - at(ev.date)) / 864e5) : 0;
     const limit = ev.until && ev.until < to ? ev.until : to;
-    for (let n = 0; n < 1000; n++) {
+    for (let n = 0; n < 4000; n++) {
       let start = ev.date;
       if (n) {
-        if (ev.repeat === 'w' || ev.repeat === '2w') start = addDays(ev.date, n * (ev.repeat === 'w' ? 7 : 14));
+        if (ev.repeat === 'd') start = addDays(ev.date, n);
+        else if (ev.repeat === 'wd') { start = addDays(ev.date, n); const w = at(start).getDay(); if (start > limit) break; if (w === 0 || w === 6) continue; }
+        else if (ev.repeat === 'w' || ev.repeat === '2w') start = addDays(ev.date, n * (ev.repeat === 'w' ? 7 : 14));
         else if (ev.repeat === 'm' || ev.repeat === 'y') {
           const d = at(ev.date), day = d.getDate();
           d.setDate(1); d.setMonth(d.getMonth() + n * (ev.repeat === 'm' ? 1 : 12)); d.setDate(day);
@@ -102,6 +104,108 @@
 
   const round2 = x => Math.round((x + 1e-7) * 100) / 100;
 
-  const api = { astreinteHeures, mondayOf, round2, iso, addDays, holidays, occurrences, expand, isWorkday, conflicts, fridayClashes, overtimeTotals, inMonth, share, budget, ABSENCES };
+  /* « dentiste mardi à 14h, rappel la veille » → un élément du planning */
+  const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  const MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+  const WORDS = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, quinze: 15, trente: 30 };
+  const NUM = '(\\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|trente)';
+  const num = x => WORDS[x] || +x;
+  const plain = c => c.normalize('NFD')[0].toLowerCase().replace('’', "'");
+
+  function parseQuick(text, today) {
+    let raw = String(text).normalize('NFC').trim(), low = [...raw].map(plain).join('');
+    raw = [...raw].join('');
+    const out = { type: 'perso', title: '', date: '', start: '', repeat: '', alerts: [] };
+    /* retire la partie comprise pour qu'il ne reste que le titre */
+    const take = (re, fn) => {
+      const m = low.match(new RegExp('(^|[^a-z0-9])(?:' + re + ')(?![a-z0-9])'));
+      if (!m) return false;
+      if (fn && fn(m.slice(1)) === false) return false;
+      const a = m.index + m[1].length, b = m.index + m[0].length;
+      raw = raw.slice(0, a) + ' '.repeat(b - a) + raw.slice(b); low = low.slice(0, a) + ' '.repeat(b - a) + low.slice(b);
+      return true;
+    };
+    const unit = u => u[0] === 'm' ? 1 : u[0] === 'h' ? 60 : u[0] === 'j' ? 1440 : 10080;
+    /* rappels, avant tout le reste : « 1 heure avant » n'est pas une heure de rendez-vous */
+    const alert = m => { if (!out.alerts.includes(String(m))) out.alerts.push(String(m)); };
+    const lead = "(?:(?:et )?(?:avec )?(?:un )?(?:rappel(?:le[ -]moi)?|previens[ -]moi|alerte|notification)[ ,:]*|et )?";
+    for (let k = 0; k < 3; k++) {
+      if (take(lead + NUM + ' ?(minutes?|min|mn|heures?|h|jours?|j|semaines?) (?:avant|a l\'avance)', g => alert(num(g[1]) * unit(g[2])))) continue;
+      if (take(lead + "(?:la veille|le jour (?:d'avant|avant))", () => alert(1440))) continue;
+      break;
+    }
+    let base = null;
+    const nextDay = (w, min) => { let d = addDays(today, min); while (at(d).getDay() !== w) d = addDays(d, 1); return d; };
+    take('(?:tous les jours (?:ouvres|ouvrables|travailles)|chaque jour (?:ouvre|ouvrable|travaille)|du lundi au vendredi)', () => { out.repeat = 'wd'; })
+      || take('(?:tous les jours|chaque jour|quotidiennement)', () => { out.repeat = 'd'; })
+      || take('(?:toutes les (?:2|deux) semaines|une semaine sur (?:2|deux))', () => { out.repeat = '2w'; })
+      || take('(?:tous les|chaque) (' + DAYS.join('|') + ')s?', g => { out.repeat = 'w'; base = nextDay(DAYS.indexOf(g[1]), 0); })
+      || take('(?:toutes les semaines|chaque semaine)', () => { out.repeat = 'w'; })
+      || take('(?:tous les mois|chaque mois)', () => { out.repeat = 'm'; })
+      || take('(?:tous les ans|chaque annee)', () => { out.repeat = 'y'; });
+    const dated = (d, m, y) => {
+      let yy = y ? (y < 100 ? 2000 + y : y) : +today.slice(0, 4);
+      const make = () => yy + '-' + pad(m) + '-' + pad(d);
+      if (m < 1 || m > 12 || d < 1 || iso(at(make())) !== make()) return false;
+      if (!y && make() < today) yy++;
+      base = make();
+    };
+    take('(?:le )?(?:' + DAYS.join('|') + ')? ?(\\d{1,2})(?:er)? (' + MONTHS.join('|') + ')(?: (\\d{4}))?', g => dated(+g[1], MONTHS.indexOf(g[2]) + 1, +g[3] || 0))
+      || take('(?:le )?(\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))?', g => dated(+g[1], +g[2], +g[3] || 0))
+      || take('apres[ -]demain', () => { base = addDays(today, 2); })
+      || take('demain', () => { base = addDays(today, 1); })
+      || take("(?:aujourd'hui|ce soir|ce matin|cet apres[ -]midi)", () => { base = today; })
+      || take('dans ' + NUM + ' (jours?|semaines?)', g => { base = addDays(today, num(g[1]) * (g[2][0] === 's' ? 7 : 1)); })
+      || take('(?:ce )?(' + DAYS.join('|') + ')(?: prochain)?', g => { base = nextDay(DAYS.indexOf(g[1]), 1); })
+      || take('le (\\d{1,2})(?:er)?(?! ?h)', g => {
+        const d = +g[1], t = at(today);
+        for (let k = 0; k < 12; k++) { const x = new Date(t.getFullYear(), t.getMonth() + k, d, 12); if (x.getDate() === d && iso(x) >= today) { base = iso(x); return; } }
+        return false;
+      });
+    const clock = (h, m) => { if (h > 23 || m > 59) return false; out.start = pad(h) + ':' + pad(m); };
+    take('(?:a |vers )?(\\d{1,2}) ?(?:heures?|h|:) ?(\\d{2}|et demie|et quart)?', g => clock(+g[1], g[2] === 'et demie' ? 30 : g[2] === 'et quart' ? 15 : +g[2] || 0))
+      || take('(?:a )?midi', () => clock(12, 0));
+    if (take("(?:il (?:me )?faut|a faire|penser a|pense a|n'oublie pas(?: de)?|ne pas oublier(?: de)?|rappelle[ -]moi(?: de)?|je dois)")) out.type = 'todo';
+    else if (/(^| )formation/.test(low)) out.type = 'formation';
+    else if (/(^| )(reunion|boulot|travail|pro|chantier|poste source)( |$)/.test(low)) out.type = 'pro';
+    else if (take('rtt')) out.type = 'rtt';
+    else if (take('(?:en )?conges?')) out.type = 'conge';
+    out.date = base || today;
+    out.title = raw.replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '')
+      .replace(/^(?:(?:ajoute|ajouter|mets|mettre|note|noter|cree|crée|rappelle[ -]moi)(?: moi)?(?: un| une| le| la)? |(?:un|une) )/i, '')
+      .replace(/(?:[\s,]+(?:à|a|le|pour|et|de))+$/i, '').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '');
+    out.title = out.title.replace(/^d['’]/i, '');
+    out.title = out.title.charAt(0).toUpperCase() + out.title.slice(1);
+    return out;
+  }
+
+  /* les notifications des 45 prochains jours : [{ at (ms), title, body, url }] */
+  function notifications({ events, settings: s, start, now, fiches, types, days = 45 }) {
+    const out = [], today = iso(new Date(now)), end = addDays(today, days);
+    const ms = (d, time) => new Date(d + 'T' + time + ':00').getTime();
+    const push = (d, time, title, body, url) => { const t = typeof d === 'number' ? d : ms(d, time); if (t > now) out.push({ at: t, title, body, url }); };
+    const name = e => s.pushHide ? types[e.type] : e.title || types[e.type];
+    const all = expand(events, today, addDays(end, 8));
+    const open = e => !(e.type === 'todo' && (e.doneDates || []).includes(e.date));
+    let n = 0;
+    for (let d = start; d < today && n < 5000; d = addDays(d, 1)) if (isWorkday(d, events)) n++;
+    for (let d = today; d <= end; d = addDays(d, 1)) {
+      const work = isWorkday(d, events), list = all.filter(e => e.date === d && open(e));
+      const lines = list.map(e => (e.start ? e.start.replace(':', ' h ') + ' ' : '') + name(e) + (e.type === 'heures' ? ' (' + String(e.h).replace('.', ',') + ' h)' : ''));
+      if (s.summaryTime && (work || lines.length)) push(d, s.summaryTime, 'Ta journée', lines.length ? lines.join('\n') : 'Rien de prévu au calendrier.', './#today');
+      if (!work) continue;
+      if (s.ficheTime) push(d, s.ficheTime, 'Ta fiche à lire', fiches[n % fiches.length], './#notes');
+      if (s.panierTime) push(d, s.panierTime, 'Repas', 'Note ton repas : PO, Aude ou aucun.', './#today');
+      if (s.hoursTime) push(d, s.hoursTime, 'Heures sup', 'Des heures à noter aujourd’hui ?', './#today');
+      n++;
+    }
+    for (const e of all.filter(open)) for (const a of e.alerts || (ABSENCES.includes(e.type) ? [] : ['1440'])) {
+      const t = ms(e.date, e.start || '08:00') - a * 60000;
+      if (t <= ms(end, '23:59')) push(t, '', name(e), 'Le ' + e.date.slice(8) + '/' + e.date.slice(5, 7) + (e.start ? ' à ' + e.start.replace(':', ' h ') : ''), './#plan');
+    }
+    return out.sort((a, b) => a.at - b.at).slice(0, 600);
+  }
+
+  const api = { notifications, parseQuick, astreinteHeures, mondayOf, round2, iso, addDays, holidays, occurrences, expand, isWorkday, conflicts, fridayClashes, overtimeTotals, inMonth, share, budget, ABSENCES };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);
