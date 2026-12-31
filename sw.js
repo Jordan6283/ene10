@@ -1,5 +1,5 @@
 // Changer VERSION à chaque mise en ligne d'une nouvelle version.
-const VERSION = 'ene10-26';
+const VERSION = 'ene10-27';
 const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'paie.js', 'fiches.js', 'app.js', 'visite.js', 'planning.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n !== VERSION && n !== 'ene10-agenda').map(n => caches.delete(n)))).then(() => self.clients.claim())));

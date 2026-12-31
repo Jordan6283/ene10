@@ -312,3 +312,5 @@ textarea{width:100%}
 .home3>.notice{grid-column:1/-1;margin:0}.notice{flex-wrap:wrap}.notice button{flex:none}
 .toggle+.shelf{margin-top:14px}
 .filebtn{display:block;background:var(--soft);border-radius:14px;padding:14px;font-weight:700;margin-top:10px}.filebtn input{display:block;width:100%;margin-top:8px}
+#daycard{scroll-margin-top:calc(env(safe-area-inset-top,0px) + 8px)}
+#daycard .quick{margin-top:16px}

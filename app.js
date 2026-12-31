@@ -487,12 +487,13 @@ const views = {
     const quick = (type, label) => { const on = dayList.some(e => e.type === type); return `<button data-act="abs" data-id="${type}" class="${TONE[type]} ${on ? 'on' : ''}" aria-pressed="${on}">${label}</button>`; };
     const next = L.expand(S.events, today(), L.addDays(today(), 60)).filter(e => !L.ABSENCES.includes(e.type)).slice(0, 5);
     return `${leaveAlerts()}${quickAdd()}<section class="calcard">${head()}<div class="cal">${cells}</div>${pays.length ? '<p class="legend"><span class="euro">€</span> jour de paiement</p>' : ''}</section>
-      <section><div class="title"><h2 class="cap">${fr(sel, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div>${h[sel] ? `<p class="empty">${h[sel]}</p>` : ''}
+      <section id="daycard"><div class="title"><h2 class="cap">${fr(sel, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div>${h[sel] ? `<p class="empty">${h[sel]}</p>` : ''}
+      ${dayList.map(eventItem).join('')}
+      ${pays.filter(p => p.date === sel).map(({ x }) => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), 'Paiement du jour', eur(L.share(x) / 100), 'coral')).join('')}
+      ${dayList.length || pays.some(p => p.date === sel) ? '' : empty('Rien de prévu ce jour.')}
       <div class="quick">${quick('conge', 'Congé')}${quick('rtt', 'RTT')}${quick('maladie', 'Maladie')}</div>
       <button class="wide ${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? 'main' : ''}" data-act="astreinte" data-k="sal">${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? `Semaine d’astreinte, environ ${eur(astValue(L.mondayOf(sel)))}` : 'Je suis d’astreinte cette semaine'}</button>
       ${btn('new-off', sel, 'Poser des heures', 'wide')}
-      ${dayList.filter(e => !L.ABSENCES.includes(e.type)).map(eventItem).join('')}
-      ${pays.filter(p => p.date === sel).map(({ x }) => item('edit-money', x.id, esc(x.label || CATS[catOf(x)][0]), 'Paiement du jour', eur(L.share(x) / 100), 'coral')).join('')}
       ${btn('new-ev', sel, '+ Rendez-vous ou formation', 'wide add')}</section>
       ${clashes.map(c => `<section class="notice">Vendredi férié sur un RTT : ${fr(c.date, { day: 'numeric', month: 'long', year: 'numeric' })}, ${c.name}</section>`).join('')}
       ${conf.map(([a, b]) => `<section class="notice">Conflit le ${fr(a.date)} : ${esc(a.title || TYPES[a.type])} et ${esc(b.title || TYPES[b.type])}</section>`).join('')}
@@ -632,7 +633,7 @@ async function importModel(file) {
     await commit(`Document importé : ${form.sections.reduce((a, x) => a + x.items.length, 0)} lignes.`);
   } catch (e) { toast(e.message || 'Document illisible.'); }
 }
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 /* va rechercher les fichiers en ligne sans toucher aux données ni à l'abonnement aux notifications */
 async function updateApp(b) {
   b.disabled = true; b.textContent = 'Recherche…';
@@ -867,7 +868,7 @@ document.addEventListener('click', async e => {
   else if (act === 'pick') { day = id; render(); scrollTo(0, 0); }
   else if (act === 'ack') { S.settings.hoursAck = id; commit(); }
   else if (act === 'month') { const [y, m] = month.split('-').map(Number); month = L.iso(new Date(y, m - 1 + +id, 1, 12)).slice(0, 7); sel = month === today().slice(0, 7) ? today() : month + '-01'; render(); }
-  else if (act === 'sel') { sel = id; render(); }
+  else if (act === 'sel') { sel = id; render(); $('#daycard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   else if (act === 'astreinte') {
     const mon = L.mondayOf(sel), week = e => e.type === 'astreinte' && L.mondayOf(e.date) === mon;
     if (S.events.some(week)) S.events = S.events.filter(e => !week(e));
