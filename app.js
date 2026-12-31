@@ -523,14 +523,14 @@ const views = {
     const toggle = `<div class="toggle">${[['fiche', 'Fiches'], ['notes', 'Mes notes']].map(([k, l]) => btn('ntab', k, l, noteTab === k ? 'on' : '')).join('')}</div>`;
     if (noteTab === 'fiche' && !shelf) {
       const i = ficheDuJour(), door = (id, title, hint, tone) => `<button class="shelf ${tone}" data-act="shelf" data-id="${id}"><span class="pico">${icon('notes')}</span><span><b>${title}</b><small>${hint}</small></span></button>`;
-      return toggle + door('appr', 'Apprentissage', `${FICHES.length} fiches, ${(S.lues || []).length} lues`, 'blue') + door('visite', 'Visite de poste', S.visites.length ? S.visites.length + ' visite(s)' : 'Mes documents de visite', 'green')
+      return toggle + door('appr', 'Apprentissage', `${FICHES.length} fiches, ${(S.lues || []).length} lues`, 'blue') + Object.entries(DOSSIERS).map(([k, n]) => { const c = S.modeles.filter(m => dossierOf(m) === k).length; return door(k, n, c ? c + ' document(s)' : 'Fiches à remplir', 'green'); }).join('')
         + door('carnet', 'Carnet d’expérience', (S.carnet || []).length ? S.carnet.length + ' intervention(s)' : 'Ce que j’ai appris sur le terrain', 'sun') + door('prep', 'Préparer une intervention', 'EPI, outillage, documents', 'violet')
         + block('Fiche du jour', i === null ? empty('Pas de fiche aujourd’hui : jour non travaillé.') : ficheItem(i));
     }
     const back = `<button class="back" data-act="shelf" data-id="">‹ Mes dossiers</button>`;
     if (noteTab === 'fiche' && shelf === 'carnet') return toggle + back + carnetView();
     if (noteTab === 'fiche' && shelf === 'prep') return toggle + back + prepView();
-    if (noteTab === 'fiche' && shelf === 'visite') return toggle + back + visitList();
+    if (noteTab === 'fiche' && DOSSIERS[shelf]) return toggle + back + visitList();
     if (noteTab === 'fiche' && shelf.startsWith('v:')) return visitForm(shelf.slice(2));
     if (noteTab === 'fiche') {
       const i = ficheDuJour(), h = (S.settings.ficheTime || '07:40').replace(':', ' h ');
@@ -552,19 +552,33 @@ function noteList() {
 
 /* visites de poste */
 const forms = new Map();
+const DOSSIERS = { visite: 'Visite de poste', transfo: 'Transformateurs', htb: 'Disjoncteurs HTB', hta: 'Disjoncteurs HTA', cc: 'Contrôle-commande', gradins: 'Gradins' };
+const dossierOf = m => m?.dossier || 'visite';
+/* fiche quelconque : un bloc par ligne, une saisie par case, un bouton par case à cocher */
+function blankItem(it, cells) {
+  let group = 0; /* OK / NOK / NC d'une même réponse : un seul à la fois */
+  return `<div class="check"><p>${esc(it.label)}</p><div class="blanks">${it.blanks.map(b => {
+    const short = b.name.split(' : ').pop(), answer = /^(ok|nok|ko|nc|oui|non)$/i.test(short);
+    if (/^(ok|oui)$/i.test(short)) group++;
+    const g = answer ? ` data-group="${group}"` : '';
+    const v = cells[b.key] || '', mark = `<button class="mark" data-act="vmark" data-id="${b.key}"${g} aria-pressed="${!!v && (b.type === 'check' || v === 'X')}">${b.type === 'check' ? esc(b.name.replace(/^conforme : /i, '') || '✕') : '✕'}</button>`;
+    return b.type === 'check' ? mark : `<span class="blank">${b.name ? `<small>${esc(b.name)}</small>` : ''}<input data-v="cell" data-key="${b.key}" value="${esc(v)}" autocomplete="off" aria-label="${esc(it.label + ' ' + b.name)}">${mark}</span>`;
+  }).join('')}</div></div>`;
+}
 const visitName = v => { const m = S.modeles.find(x => x.id === v.model); return v.title || m?.name || 'Visite'; };
 function visitList() {
-  const models = S.modeles.map(m => `<div class="model"><span><b>${esc(m.name)}</b></span><button class="main" data-act="vnew" data-id="${m.id}">Nouvelle visite</button><button data-act="mdel" data-id="${m.id}" aria-label="Retirer ce document">×</button></div>`).join('');
-  const visits = [...S.visites].sort((a, b) => b.at - a.at).map(v => `<div class="model"><button class="open" data-act="shelf" data-id="v:${v.id}"><b>${esc(visitName(v))}</b><small>${fr(v.date)}, ${Object.keys(v.values.rows).length} ligne(s) remplie(s)</small></button><button data-act="vdel" data-id="${v.id}" aria-label="Supprimer la visite">×</button></div>`).join('');
-  return (visits ? block('Mes visites', visits) : '')
-    + block('Documents vierges', (models || empty('Importe tes documents Word (.docx) depuis l’app Fichiers.')) + `<label class="upload">+ Importer un document Word<input type="file" data-change="modele" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>`);
+  const here = S.modeles.filter(m => dossierOf(m) === shelf), ids = new Set(here.map(m => m.id));
+  const models = here.map(m => `<div class="model"><span><b>${esc(m.name)}</b></span><button class="main" data-act="vnew" data-id="${m.id}">Remplir</button><button data-act="mdel" data-id="${m.id}" aria-label="Retirer ce document">×</button></div>`).join('');
+  const visits = S.visites.filter(v => ids.has(v.model)).sort((a, b) => b.at - a.at).map(v => `<div class="model"><button class="open" data-act="shelf" data-id="v:${v.id}"><b>${esc(visitName(v))}</b><small>${fr(v.date)}, ${Object.keys(v.values.rows).length + Object.values(v.values.cells || {}).filter(Boolean).length} saisie(s)</small></button><button data-act="vdel" data-id="${v.id}" aria-label="Supprimer la visite">×</button></div>`).join('');
+  return (visits ? block('En cours et remplies', visits) : '')
+    + block('Documents vierges', (models || empty('Importe tes documents Word (.docx) ou Excel (.xlsx) depuis l’app Fichiers.')) + `<label class="upload">+ Importer des documents<input type="file" data-change="modele" accept=".docx,.xlsx" multiple hidden></label>`);
 }
 function visitForm(id) {
-  const v = S.visites.find(x => x.id === id), back = `<button class="back" data-act="shelf" data-id="visite">‹ Mes visites</button>`;
+  const v = S.visites.find(x => x.id === id), home = dossierOf(S.modeles.find(m => m.id === v?.model)), back = `<button class="back" data-act="shelf" data-id="${home}">‹ ${DOSSIERS[home]}</button>`;
   if (!v) return back;
   const form = forms.get(v.model);
   if (!form) {
-    req(store('files').get(S.modeles.find(m => m.id === v.model)?.file)).then(Visite.read).then(f => { forms.set(v.model, f); if (shelf === 'v:' + id) render(); }).catch(() => toast('Document introuvable : importe-le de nouveau.'));
+    req(store('files').get(S.modeles.find(m => m.id === v.model)?.file)).then(Formulaire.read).then(f => { forms.set(v.model, f); if (shelf === 'v:' + id) render(); }).catch(() => toast('Document introuvable : importe-le de nouveau.'));
     return back + empty('Ouverture du document…');
   }
   const rows = v.values.rows, area = (key, text) => `<textarea rows="2" data-v="comment" data-key="${key}" aria-label="Commentaire" placeholder="Commentaire"${text ? '' : ' hidden'}>${esc(text || '')}</textarea>`;
@@ -573,13 +587,14 @@ function visitForm(id) {
     if (it.value) return `<div class="check"><p>${esc(it.label)}</p><input data-v="value" data-key="${it.key}" inputmode="decimal" value="${esc(r.value || '')}" aria-label="${esc(it.label)}" placeholder="Valeur ${esc(it.unit)}"></div>`;
     return `<div class="check"><p>${esc(it.label)}</p><div class="boxes">${Visite.BOXES.map(b => `<button class="b${b}" data-act="vbox" data-id="${it.key}|${b}" aria-pressed="${r.box === b}">${b}</button>`).join('')}<button class="note" data-act="vnote" data-id="${it.key}" aria-label="Commenter">✎</button></div>${area(it.key, r.comment)}</div>`;
   };
-  const sections = form.sections.map((s, n) => { const done = s.items.filter(i => rows[i.key]?.box || rows[i.key]?.value).length;
-    return `<details class="sect" data-n="${n}"${v.openSection === n ? ' open' : ''}><summary><b>${esc(s.title)}</b><em>${done}/${s.items.length}</em></summary>${s.items.map(item).join('')}</details>`; }).join('');
+  const cells = v.values.cells || {}, done1 = i => i.blanks ? i.blanks.some(b => cells[b.key]) : rows[i.key]?.box || rows[i.key]?.value;
+  const sections = form.sections.map((s, n) => { const done = s.items.filter(done1).length;
+    return `<details class="sect" data-n="${n}"${v.openSection === n ? ' open' : ''}><summary><b>${esc(s.title)}</b><em>${done}/${s.items.length}</em></summary>${s.items.map(it => it.blanks ? blankItem(it, v.values.cells || {}) : item(it)).join('')}</details>`; }).join('');
   return back + `<h2 class="vtitle">${esc(visitName(v))}</h2>`
-    + block('En-tête', form.fields.map(f => `<label>${esc(f.label)}<input data-v="field" data-key="${f.key}" value="${esc(v.values.fields[f.key] || '')}"></label>`).join('') || empty('Aucun champ d’en-tête.'))
+    + (form.kind !== 'visite' ? '' : block('En-tête', form.fields.map(f => `<label>${esc(f.label)}<input data-v="field" data-key="${f.key}" value="${esc(v.values.fields[f.key] || '')}"></label>`).join('') || empty('Aucun champ d’en-tête.')))
     + sections
-    + block('Observations', `<textarea rows="4" data-v="notes" aria-label="Observations" placeholder="Remarques générales">${esc(v.values.notes || '')}</textarea>`)
-    + `<button class="main wide" data-act="vexport" data-id="${v.id}">Enregistrer en Word</button>`;
+    + (form.kind === 'xlsx' ? '' : block('Observations', `<textarea rows="4" data-v="notes" aria-label="Observations" placeholder="Remarques générales">${esc(v.values.notes || '')}</textarea>`))
+    + `<button class="main wide" data-act="vexport" data-id="${v.id}">Enregistrer en ${form.kind === 'xlsx' ? 'Excel' : 'Word'}</button>`;
 }
 let visitTimer, visitFile;
 const saveSoon = () => { clearTimeout(visitTimer); visitTimer = setTimeout(save, 400); };
@@ -587,7 +602,8 @@ const openVisit = () => S.visites.find(x => 'v:' + x.id === shelf);
 document.addEventListener('input', e => {
   const t = e.target, kind = t.dataset.v, v = kind && openVisit();
   if (!v) return;
-  if (kind === 'notes') v.values.notes = t.value;
+  if (kind === 'cell') (v.values.cells ||= {})[t.dataset.key] = t.value;
+  else if (kind === 'notes') v.values.notes = t.value;
   else if (kind === 'field') {
     v.values.fields[t.dataset.key] = t.value;
     const poste = forms.get(v.model).fields.find(f => /poste/i.test(f.label));
@@ -597,7 +613,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('toggle', e => { const v = e.target.classList?.contains('sect') && openVisit(); if (v && e.target.open) { v.openSection = +e.target.dataset.n; saveSoon(); } }, true);
 async function visitAction(act, id, b) {
-  if (act === 'vnew') { const v = { id: uid(), model: id, title: '', date: today(), at: Date.now(), values: { fields: {}, rows: {}, notes: '' } }; S.visites.push(v); await save(); shelf = 'v:' + v.id; render(); scrollTo(0, 0); }
+  if (act === 'vnew') { const v = { id: uid(), model: id, title: '', date: today(), at: Date.now(), values: { fields: {}, rows: {}, cells: {}, notes: '' } }; S.visites.push(v); await save(); shelf = 'v:' + v.id; render(); scrollTo(0, 0); }
   if (act === 'vbox') {
     const v = openVisit(), [key, box] = id.split('|'), r = v.values.rows[key] ||= {};
     r.box = r.box === box ? '' : box;
@@ -606,12 +622,18 @@ async function visitAction(act, id, b) {
     const s = b.closest('details'); s.querySelector('em').textContent = [...s.querySelectorAll('.check')].filter(c => c.querySelector('[aria-pressed=true]') || c.querySelector('input')?.value).length + '/' + s.querySelectorAll('.check').length;
     saveSoon();
   }
+  if (act === 'vmark') {
+    const v = openVisit(), cells = v.values.cells ||= {}, input = b.parentElement.querySelector(`input[data-key="${id}"]`), on = b.getAttribute('aria-pressed') !== 'true';
+    if (on && b.dataset.group) for (const x of b.parentElement.querySelectorAll(`[data-group="${b.dataset.group}"]`)) { cells[x.dataset.id] = ''; x.setAttribute('aria-pressed', 'false'); }
+    cells[id] = on ? 'X' : ''; b.setAttribute('aria-pressed', on); if (input) input.value = cells[id];
+    saveSoon();
+  }
   if (act === 'vnote') { const a = b.parentElement.nextElementSibling; a.hidden = false; a.focus(); }
   if (act === 'vexport') {
     const v = S.visites.find(x => x.id === id), m = S.modeles.find(x => x.id === v.model);
     try {
-      const blob = await Visite.produce(await req(store('files').get(m.file)), v.values);
-      visitFile = { blob, name: `${m.name} - ${v.title || 'poste'} - ${v.date}`.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim() + '.docx' };
+      const source = await req(store('files').get(m.file)), form = forms.get(v.model) || await Formulaire.read(source), blob = await Formulaire.produce(source, v.values, form.kind);
+      visitFile = { blob, name: `${m.name} - ${v.title || 'poste'} - ${v.date}`.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim() + (form.kind === 'xlsx' ? '.xlsx' : '.docx') };
       dialog(`<h2>Document prêt</h2><p>${esc(visitFile.name)}</p><button class="main wide" data-act="vshare">Enregistrer le fichier</button><p class="empty">Choisis « Enregistrer dans Fichiers », ou envoie-le par mail.</p><button class="wide" data-act="close">Fermer</button>`);
     } catch (e) { toast('Impossible de créer le document : ' + e.message); }
   }
@@ -624,16 +646,22 @@ async function visitAction(act, id, b) {
   }
 }
 const done2 = async key => { const s = store('files', 'readwrite'); s.delete(key); await done(s); };
-async function importModel(file) {
-  try {
-    const form = await Visite.read(file), key = uid(), s = store('files', 'readwrite');
-    s.put(file, key); await done(s);
-    const model = { id: uid(), name: file.name.replace(/\.docx$/i, '').replace(/^PS-F\.MAINT-/i, '').replace(/[_-]+/g, ' ').replace(/version finale/i, '').trim(), file: key };
-    S.modeles.push(model); forms.set(model.id, form);
-    await commit(`Document importé : ${form.sections.reduce((a, x) => a + x.items.length, 0)} lignes.`);
-  } catch (e) { toast(e.message || 'Document illisible.'); }
+async function importModel(files) {
+  const dossier = DOSSIERS[shelf] ? shelf : 'visite', problems = [];
+  let added = 0;
+  for (const file of files) {
+    try {
+      const form = await Formulaire.read(file), key = uid(), s = store('files', 'readwrite');
+      s.put(file, key); await done(s);
+      const name = file.name.replace(/\.(docx|xlsx)$/i, '').replace(/^[0-9a-f]{8}-/, '').replace(/^\d+[ _]*-[ _]*/, '').replace(/^PS-F[. _]MAINT-/i, '').replace(/[_]+/g, ' ').replace(/version finale/i, '').replace(/[ -]+$/, '').trim();
+      const model = { id: uid(), name, file: key, dossier };
+      S.modeles.push(model); forms.set(model.id, form); added++;
+    } catch (e) { problems.push(`${file.name} : ${e.message || 'illisible'}`); }
+  }
+  await commit(added && !problems.length ? `${added} document(s) importé(s).` : '');
+  if (problems.length) dialog(`<h2>${added} document(s) importé(s)</h2>${problems.map(p => `<p class="empty">${esc(p)}</p>`).join('')}<button class="wide main" data-act="close">Fermer</button>`);
 }
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 /* va rechercher les fichiers en ligne sans toucher aux données ni à l'abonnement aux notifications */
 async function updateApp(b) {
   b.disabled = true; b.textContent = 'Recherche…';
@@ -855,7 +883,7 @@ async function restore(file) {
 document.addEventListener('click', async e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const { act, id } = b.dataset, [verb, list] = act.split('-');
-  if (['vnew', 'vbox', 'vnote', 'vexport', 'vshare', 'vdel', 'mdel'].includes(act)) return visitAction(act, id, b);
+  if (['vnew', 'vbox', 'vmark', 'vnote', 'vexport', 'vshare', 'vdel', 'mdel'].includes(act)) return visitAction(act, id, b);
   if (act === 'shelf') { shelf = id; render(); scrollTo(0, 0); }
   else if (act === 'tab') { shelf = ''; tab = id; if (id === 'home') day = today(); render(); scrollTo(0, 0); }
   else if (act === 'settings') settings();
@@ -1017,7 +1045,7 @@ function showWarning(f) {
 }
 for (const type of ['input', 'change']) document.addEventListener(type, e => { const f = e.target.closest('form[data-kind=money]'); if (f) { showWarning(f); f.querySelector('.main').textContent = 'Enregistrer'; delete f.dataset.confirmed; } });
 document.addEventListener('change', e => { const k = e.target.dataset.change; if (k === 'planname') { S.settings.planName = e.target.value.trim(); save(); } if (k === 'planning' && e.target.files.length) { const files = [...e.target.files]; e.target.value = ''; importPlanning(files); } });
-document.addEventListener('change', e => { if (e.target.dataset.change === 'modele' && e.target.files[0]) importModel(e.target.files[0]); });
+document.addEventListener('change', e => { if (e.target.dataset.change === 'modele' && e.target.files.length) importModel([...e.target.files]); });
 document.addEventListener('change', e => {
   const k = e.target.dataset.change;
   if (k === 'day' && e.target.value) { day = e.target.value; render(); }

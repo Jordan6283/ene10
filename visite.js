@@ -194,5 +194,5 @@ const Visite = (() => {
     Object.assign(main, { data, usize: data.length, method: 0, crc: crc32(data) });
     return zip(entries);
   }
-  return { read, produce, BOXES, unzip, inflate };
+  return { read, produce, BOXES, unzip, inflate, zip, crc32, write };
 })();

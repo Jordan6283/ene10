@@ -314,3 +314,10 @@ textarea{width:100%}
 .filebtn{display:block;background:var(--soft);border-radius:14px;padding:14px;font-weight:700;margin-top:10px}.filebtn input{display:block;width:100%;margin-top:8px}
 #daycard{scroll-margin-top:calc(env(safe-area-inset-top,0px) + 8px)}
 #daycard .quick{margin-top:16px}
+/* fiches à remplir */
+.blanks{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.blank{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1 1 150px;min-width:0}
+.blank small{flex:0 0 100%;color:var(--muted);font-size:.8rem}
+.blank input{flex:1;min-width:0;width:auto;margin:0}
+.mark{min-width:48px;min-height:48px;padding:8px 14px;border:1.5px solid var(--edge);background:var(--soft);color:var(--fg);border-radius:12px;font-weight:700}
+.mark[aria-pressed=true]{background:#1423dc;border-color:#1423dc;color:#fff}
