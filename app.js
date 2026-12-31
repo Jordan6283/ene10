@@ -524,6 +524,7 @@ const views = {
     if (noteTab === 'fiche' && !shelf) {
       const i = ficheDuJour(), door = (id, title, hint, tone) => `<button class="shelf ${tone}" data-act="shelf" data-id="${id}"><span class="pico">${icon('notes')}</span><span><b>${title}</b><small>${hint}</small></span></button>`;
       return toggle + door('appr', 'Apprentissage', `${FICHES.length} fiches, ${(S.lues || []).length} lues`, 'blue') + Object.entries(DOSSIERS).map(([k, n]) => { const c = S.modeles.filter(m => dossierOf(m) === k).length; return door(k, n, c ? c + ' document(s)' : 'Fiches à remplir', 'green'); }).join('')
+        + `<label class="upload">+ Importer mes fiches (zip, Word ou Excel)<input type="file" data-change="modele" accept=".zip,.docx,.xlsx" multiple hidden></label>`
         + door('carnet', 'Carnet d’expérience', (S.carnet || []).length ? S.carnet.length + ' intervention(s)' : 'Ce que j’ai appris sur le terrain', 'sun') + door('prep', 'Préparer une intervention', 'EPI, outillage, documents', 'violet')
         + block('Fiche du jour', i === null ? empty('Pas de fiche aujourd’hui : jour non travaillé.') : ficheItem(i));
     }
@@ -571,7 +572,7 @@ function visitList() {
   const models = here.map(m => `<div class="model"><span><b>${esc(m.name)}</b></span><button class="main" data-act="vnew" data-id="${m.id}">Remplir</button><button data-act="mdel" data-id="${m.id}" aria-label="Retirer ce document">×</button></div>`).join('');
   const visits = S.visites.filter(v => ids.has(v.model)).sort((a, b) => b.at - a.at).map(v => `<div class="model"><button class="open" data-act="shelf" data-id="v:${v.id}"><b>${esc(visitName(v))}</b><small>${fr(v.date)}, ${Object.keys(v.values.rows).length + Object.values(v.values.cells || {}).filter(Boolean).length} saisie(s)</small></button><button data-act="vdel" data-id="${v.id}" aria-label="Supprimer la visite">×</button></div>`).join('');
   return (visits ? block('En cours et remplies', visits) : '')
-    + block('Documents vierges', (models || empty('Importe tes documents Word (.docx) ou Excel (.xlsx) depuis l’app Fichiers.')) + `<label class="upload">+ Importer des documents<input type="file" data-change="modele" accept=".docx,.xlsx" multiple hidden></label>`);
+    + block('Documents vierges', (models || empty('Importe tes documents Word (.docx) ou Excel (.xlsx) depuis l’app Fichiers.')) + `<label class="upload">+ Importer des documents<input type="file" data-change="modele" accept=".zip,.docx,.xlsx" multiple hidden></label>`);
 }
 function visitForm(id) {
   const v = S.visites.find(x => x.id === id), home = dossierOf(S.modeles.find(m => m.id === v?.model)), back = `<button class="back" data-act="shelf" data-id="${home}">‹ ${DOSSIERS[home]}</button>`;
@@ -646,22 +647,47 @@ async function visitAction(act, id, b) {
   }
 }
 const done2 = async key => { const s = store('files', 'readwrite'); s.delete(key); await done(s); };
-async function importModel(files) {
-  const dossier = DOSSIERS[shelf] ? shelf : 'visite', problems = [];
-  let added = 0;
+/* rangement automatique : d'abord le nom du dossier dans le zip, sinon le nom du fichier */
+function guessDossier(folder, name, fallback) {
+  const known = { transfo: 'transfo', htb: 'htb', hta: 'hta', cc: 'cc', gradins: 'gradins', visite: 'visite' }[folder.toLowerCase()];
+  if (known) return known;
+  const rules = [[/gradin/i, 'gradins'], [/visite/i, 'visite'], [/sous.?tranche|contr[oô]le.?commande/i, 'cc'], [/htb1?\b.*(fvh|sf6)|disj.*htb/i, 'htb'], [/disj.*hta|disjoncteur/i, 'hta'], [/transfo|r[ée]gleur|a[ée]ro/i, 'transfo']];
+  return rules.find(([r]) => r.test(name))?.[1] || fallback;
+}
+/* un zip est ouvert sur le téléphone : on en sort les documents avec leur dossier */
+async function unpack(files) {
+  const out = [];
   for (const file of files) {
+    if (!/\.zip$/i.test(file.name)) { out.push({ file, folder: '' }); continue; }
+    for (const e of Visite.unzip(new Uint8Array(await file.arrayBuffer()))) {
+      const path = e.name.split('/'), name = path.pop();
+      if (!/\.(docx|xlsx)$/i.test(name) || /^[._~]/.test(name) || path.includes('__MACOSX')) continue;
+      out.push({ file: new File([await Visite.inflate(e)], name), folder: path.pop() || '' });
+    }
+  }
+  return out;
+}
+async function importModel(files) {
+  const fallback = DOSSIERS[shelf] ? shelf : 'visite', problems = [];
+  let added = 0, known = 0, list = [];
+  try { list = await unpack(files); } catch (e) { problems.push('Zip illisible.'); }
+  if (list.length > 3) toast(`Import de ${list.length} documents…`);
+  for (const { file, folder } of list) {
     try {
+      const name = file.name.replace(/\.(docx|xlsx)$/i, '').replace(/^[0-9a-f]{8}-/, '').replace(/^\d+[ _]*-[ _]*/, '').replace(/^PS-F[. _]MAINT-/i, '').replace(/[_]+/g, ' ').replace(/version finale/i, '').replace(/[ -]+$/, '').trim();
+      const dossier = guessDossier(folder, file.name, fallback);
+      if (S.modeles.some(m => m.name === name && dossierOf(m) === dossier)) { known++; continue; }
       const form = await Formulaire.read(file), key = uid(), s = store('files', 'readwrite');
       s.put(file, key); await done(s);
-      const name = file.name.replace(/\.(docx|xlsx)$/i, '').replace(/^[0-9a-f]{8}-/, '').replace(/^\d+[ _]*-[ _]*/, '').replace(/^PS-F[. _]MAINT-/i, '').replace(/[_]+/g, ' ').replace(/version finale/i, '').replace(/[ -]+$/, '').trim();
       const model = { id: uid(), name, file: key, dossier };
       S.modeles.push(model); forms.set(model.id, form); added++;
     } catch (e) { problems.push(`${file.name} : ${e.message || 'illisible'}`); }
   }
-  await commit(added && !problems.length ? `${added} document(s) importé(s).` : '');
-  if (problems.length) dialog(`<h2>${added} document(s) importé(s)</h2>${problems.map(p => `<p class="empty">${esc(p)}</p>`).join('')}<button class="wide main" data-act="close">Fermer</button>`);
+  const summary = `${added} document(s) importé(s)${known ? `, ${known} déjà là` : ''}.`;
+  await commit(problems.length ? '' : summary);
+  if (problems.length) dialog(`<h2>${summary}</h2>${problems.map(p => `<p class="empty">${esc(p)}</p>`).join('')}<button class="wide main" data-act="close">Fermer</button>`);
 }
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 /* va rechercher les fichiers en ligne sans toucher aux données ni à l'abonnement aux notifications */
 async function updateApp(b) {
   b.disabled = true; b.textContent = 'Recherche…';
