@@ -15,7 +15,7 @@ function planOf(income, m) {
   const fixed = fixedOf(m), save = Math.max(0, Math.min(L.round2(income * saveRate() / 100), L.round2(income - fixed))), free = Math.max(0, L.round2(income - fixed - save));
   return { income, fixed, save, free, parts: Object.fromEntries(Object.entries(PLAN).map(([k, p]) => [k, Math.floor(free * p / 100)])) };
 }
-const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], modeles: [], visites: [], settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, hideSal: false, hideExp: false, hideAll: false, astreinte: '', ficheTime: '07:40', summaryTime: '07:00', relayUrl: '', relayCode: '', pushOn: false, pushHide: false, cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
+const blank = () => ({ v: 1, start: today(), paniers: {}, overtime: [], events: [], money: [], goals: [], notes: [], career: [], pay: [], modeles: [], visites: [], carnet: [], listes: {}, settings: { panierTime: '15:30', hoursTime: '16:50', theme: '', p66: 28.96, p11: 27.99, cpQuota: '', rttQuota: '', cpUsed: '', rttUsed: '', saveRate: 20, hideSal: false, hideExp: false, hideAll: false, astreinte: '', ficheTime: '07:40', summaryTime: '07:00', relayUrl: '', relayCode: '', pushOn: false, pushHide: false, cycleStart: '2027-01-04', meal613: 4.60, myShare: 100, limits: {}, pas: '', icfs: '', energy: '', benefit: '' } });
 let S = blank(), db, tab = 'home', day = today(), month = today().slice(0, 7), query = '', favOnly = false, urls = [], sub = 'budget', sel = today(), noteTab = 'fiche', shelf = '', fiche = null, fcat = '', fq = '';
 const upgrade = s => { const b = blank(); return { ...b, ...s, settings: { ...b.settings, ...s.settings } }; };
 
@@ -54,7 +54,7 @@ async function sync() {
   if (!S.settings.pushOn) return;
   const sub = await subscription();
   if (!sub) throw new Error('Ce téléphone n’est plus abonné : touche de nouveau Activer.');
-  const items = L.notifications({ events: S.events, settings: S.settings, start: S.start, now: Date.now(), fiches: FICHES.map(f => f.titre), types: TYPES, eco: S.money.filter(x => String(x.id).startsWith('eco-')).map(x => x.id.slice(4)) });
+  const items = L.notifications({ events: S.events, settings: S.settings, start: S.start, now: Date.now(), fiches: FICHES.map(f => f.titre), types: TYPES, money: S.money, eco: S.money.filter(x => String(x.id).startsWith('eco-')).map(x => x.id.slice(4)) });
   await relay('/sync', { sub, items });
   S.settings.pushSync = Date.now(); await save();
 }
@@ -107,13 +107,7 @@ function missingDays() {
 const MEAL_EXEMPT = 21.40; /* part non soumise par repas, ligne 623 des bulletins 2026 */
 const mealCount = m => Object.entries(S.paniers).filter(([d, v]) => d.startsWith(m) && (v === '66' || v === '11')).length;
 
-function leftDays() {
-  const s = S.settings, t = today(), y = +t.slice(0, 4), cpStart = (t.slice(5) >= '05-01' ? y : y - 1);
-  const count = (type, from, to) => new Set(L.expand(S.events.filter(e => e.type === type), from, to).map(e => e.date).filter(d => { const w = new Date(d + 'T12:00').getDay(); return w > 0 && w < 6 && !L.holidays(+d.slice(0, 4))[d]; })).size;
-  const cs = s.cycleStart || '2027-01-04', cFrom = L.addDays(cs, 56 * Math.floor(Math.round((new Date(t + 'T12:00') - new Date(cs + 'T12:00')) / 864e5) / 56));
-  return [['Congés', s.cpQuota, count('conge', cpStart + '-05-01', (cpStart + 1) + '-04-30') + (+s.cpUsed || 0), 'green'], ['RTT du cycle', s.rttQuota, count('rtt', cFrom, L.addDays(cFrom, 55)) + (+s.rttUsed || 0), 'violet']]
-    .filter(x => x[1] !== '').map(([label, quota, used, tone]) => ({ label, quota: +quota, left: +quota - used, tone }));
-}
+const leftDays = () => L.leave(S.events, S.settings, today());
 function leave() {
   const out = leftDays().map(x => `<div class="stat ${x.tone}"><b>${x.left}</b><span>${x.label} restants</span><progress max="${x.quota}" value="${Math.max(0, x.left)}"></progress></div>`).join('');
   return out ? `<div class="stats">${out}</div>` : '';
@@ -247,6 +241,83 @@ function ecoForm(m) {
   dialog(`<h2>Économies ${ofMonth(m)}</h2><form novalidate data-kind="eco" data-id="${m}">${field('Somme mise de côté (€)', 'amount', 'text', e ? e.amount : '', 'inputmode="decimal" autocomplete="off"')}<p class="empty">Conseillé ce mois-là : <span data-k="sal">${eur(advisedSave(m))}</span>.</p><div class="actions"><button type="button" data-act="close">Annuler</button><button class="main">Enregistrer</button></div></form>`);
 }
 
+/* ---- ce qu'il ne faut pas laisser passer ---- */
+const dayMonth = d => fr(d, { day: 'numeric', month: 'long' });
+function leaveAlerts() {
+  const t = today(), limit = { cp: 90, rtt: 14 };
+  return leftDays().filter(x => x.left > 0 && L.addDays(x.end, -limit[x.key]) <= t).map(x => `<section class="notice">${x.key === 'cp' ? `${x.left} jour(s) de congés` : `${x.left} RTT`} à poser avant le ${dayMonth(x.end)} ${btn('tab', 'plan', 'Planning')}</section>`).join('');
+}
+function backupAlert() {
+  const since = S.backupAt || S.start, late = L.addDays(since, 30) <= today();
+  return late ? `<section class="notice">${S.backupAt ? 'Dernière sauvegarde le ' + dayMonth(S.backupAt) : 'Aucune sauvegarde'} ${btn('backup', '', 'Sauvegarder')}</section>` : '';
+}
+
+/* ---- carnet d'expérience ---- */
+let xq = '', prepType = 'technique';
+const xpList = () => {
+  const q = xq.toLocaleLowerCase('fr');
+  return [...(S.carnet || [])].filter(x => `${x.title} ${x.fait} ${x.probleme} ${x.solution}`.toLocaleLowerCase('fr').includes(q)).sort((a, b) => b.date.localeCompare(a.date))
+    .map(x => `<section class="note">${item('xp', x.id, esc(x.title), esc([fr(x.date, { day: 'numeric', month: 'long', year: 'numeric' }), x.probleme || x.fait].filter(Boolean).join(', ').slice(0, 110)), '', 'sun')}</section>`).join('') || empty(q ? 'Aucune intervention ne contient ce mot.' : 'Tes interventions arrivent ici.');
+};
+const carnetView = () => `${btn('xp', '', '+ Noter une intervention', 'wide main')}
+  <input class="search" type="search" placeholder="Chercher : disjoncteur, alarme…" aria-label="Chercher dans le carnet" value="${esc(xq)}" data-input="xq">
+  <div id="xlist">${xpList()}</div>${(S.carnet || []).length ? btn('xbilan', '', 'Bilan de l’année pour l’entretien', 'wide') : ''}
+  <p class="empty">Pour dicter, touche le micro du clavier. N’écris ni codes, ni accès, ni schémas.</p>`;
+function xpForm(id) {
+  const x = (S.carnet || []).find(e => e.id === id) || { date: today() };
+  const zone = (label, name) => `<label>${label}<textarea name="${name}" rows="3">${esc(x[name] || '')}</textarea></label>`;
+  dialog(`<h2>${x.id ? 'Intervention' : 'Nouvelle intervention'}</h2><form novalidate data-kind="xp" data-id="${esc(x.id || '')}">${field('Titre', 'title', 'text', x.title || '', 'placeholder="Défaut sur un départ HTA"')}${field('Date', 'date', 'date', x.date)}${zone('Ce que j’ai fait', 'fait')}${zone('Le problème', 'probleme')}${zone('La solution', 'solution')}<div class="actions"><button type="button" data-act="close">Annuler</button><button class="main">Enregistrer</button></div>${x.id ? btn('xdel', x.id, 'Supprimer', 'danger') : ''}</form>`);
+}
+function xpReport() {
+  const y = today().slice(0, 4), list = (S.carnet || []).filter(x => x.date.startsWith(y)).sort((a, b) => a.date.localeCompare(b.date));
+  if (!list.length) return toast('Aucune intervention notée cette année.');
+  const text = `Mon bilan ${y} : ${list.length} intervention(s)\n\n` + list.map(x => [`${dayMonth(x.date)} : ${x.title}`, x.fait && 'Fait : ' + x.fait, x.probleme && 'Problème : ' + x.probleme, x.solution && 'Solution : ' + x.solution].filter(Boolean).join('\n')).join('\n\n');
+  share(`bilan-${y}.txt`, 'text/plain', '\ufeff' + text);
+}
+
+/* ---- préparer une intervention : listes de départ, à adapter ---- */
+const PREP = { technique: 'Visite technique', exploit: 'Visite d’exploitation', depannage: 'Dépannage' };
+const BASE_PREP = ['Casque avec écran facial', 'Gants isolants vérifiés', 'Chaussures de sécurité', 'Vêtements de travail adaptés', 'Titre d’habilitation', 'Téléphone chargé', 'Consignes et ordre de travail'];
+const PREP_MORE = {
+  technique: ['Fiche de visite technique', 'Multimètre', 'Lampe', 'Outillage isolé', 'Appareil photo'],
+  exploit: ['Fiche de visite d’exploitation', 'Lampe', 'Clés d’accès', 'De quoi relever les compteurs de manœuvres'],
+  depannage: ['Vérificateur d’absence de tension (VAT)', 'Multimètre', 'Outillage isolé', 'Lampe frontale', 'Schémas à jour sur place']
+};
+const prepItems = k => S.listes?.[k] || [...BASE_PREP, ...PREP_MORE[k]].map(text => ({ text, done: false }));
+function prepEdit(change) { const list = prepItems(prepType).map(x => ({ ...x })); change(list); S.listes = { ...S.listes, [prepType]: list }; return commit(); }
+function prepView() {
+  const list = prepItems(prepType), n = list.filter(x => x.done).length;
+  return `<div class="filters">${Object.entries(PREP).map(([k, l]) => btn('ptype', k, l, prepType === k ? 'on' : '')).join('')}</div>
+  <section><div class="title"><h2>${PREP[prepType]}</h2><b>${n} sur ${list.length}</b></div>${list.map((x, i) => `<div class="prow"><button class="pchk" data-act="ptick" data-id="${i}" aria-pressed="${!!x.done}"><i></i><span>${esc(x.text)}</span></button><button class="prm" data-act="prm" data-id="${i}" aria-label="Retirer ${esc(x.text)}">✕</button></div>`).join('')}
+  <form class="quickadd" data-kind="prep" novalidate><input name="text" aria-label="Ajouter à la liste" placeholder="Ajouter quelque chose" autocomplete="off"><button class="main" aria-label="Ajouter">+</button></form></section>
+  ${btn('preset', '', 'Tout décocher', 'wide')}<p class="empty">Liste de départ à adapter : suis toujours les consignes de ton employeur.</p>`;
+}
+
+/* ---- planning d'équipe Excel : seule ma ligne devient des tâches ---- */
+async function importPlanning(files) {
+  const name = (S.settings.planName || '').trim();
+  if (!name) return toast('Écris d’abord ton nom comme dans le planning.');
+  const read = [], problems = [];
+  for (const file of files) {
+    try { const d = await Planning.read(file, name); d ? read.push(d) : problems.push(`${file.name} : « ${name} » introuvable`); }
+    catch (e) { problems.push(`${file.name} : ${e.message}`); }
+  }
+  let tasks = 0, from = '', to = '';
+  for (const d of read.sort((a, b) => a[0].date.localeCompare(b[0].date))) {
+    const first = d[0].date, last = d[d.length - 1].date;
+    /* le nouveau fichier remplace ce qui venait du planning sur ses dates ; ce que j'ai saisi moi-même reste */
+    S.events = S.events.filter(e => !(e.src === 'planning' && e.date >= first && e.date <= last));
+    for (const day of d) for (const ev of Planning.events(day)) {
+      if (L.ABSENCES.includes(ev.type) && S.events.some(x => L.ABSENCES.includes(x.type) && L.occurrences(x, ev.date, ev.date).length)) continue;
+      S.events.push(ev); tasks++;
+    }
+    from = !from || first < from ? first : from; to = last > to ? last : to;
+  }
+  if (read.length) { S.planAt = today(); await commit(); }
+  const day = x => fr(x, { day: 'numeric', month: 'long', year: 'numeric' });
+  dialog(`<h2>${read.length ? 'Planning importé' : 'Rien n’a été importé'}</h2>${read.length ? `<p>${tasks} élément(s) du ${day(from)} au ${day(to)}.</p>` : ''}${problems.map(p => `<p class="empty">${esc(p)}</p>`).join('')}<button class="wide main" data-act="close">Fermer</button>`);
+}
+
 /* section repliée : le total reste visible, le détail s'ouvre au toucher */
 const fold = (title, amount, body) => `<details class="fold"><summary><h2>${title}</h2><b>${amount}</b></summary>${body}</details>`;
 function comingMonths() {
@@ -351,7 +422,7 @@ new MutationObserver(() => { for (const el of [$('#view'), $('#dlg'), $('#msg')]
 const quickAdd = () => `<form class="quickadd" data-kind="rapide" novalidate><input name="phrase" enterkeyhint="done" autocomplete="off" aria-label="Ajouter en une phrase" placeholder="Dentiste mardi 14h, rappel la veille"><button class="main" aria-label="Ajouter">+</button></form>`;
 /* choses à faire : en retard, aujourd'hui et les 7 prochains jours */
 const todos = () => L.expand(S.events.filter(e => e.type === 'todo'), L.addDays(today(), -30), L.addDays(today(), 7)).filter(e => !(e.doneDates || []).includes(e.date));
-const todoItem = e => `<div class="todo"><button class="tick" data-act="done" data-id="${esc(e.id)}|${e.date}" aria-label="Marquer comme fait"></button>${item('edit-events', e.id, esc(e.title || 'À faire'), esc([e.date === today() ? 'Aujourd’hui' : fr(e.date), e.start && e.start.replace(':', ' h '), e.date < today() ? 'en retard' : ''].filter(Boolean).join(', ')), '', e.date < today() ? 'coral' : 'sun')}</div>`;
+const todoItem = e => `<div class="prow"><button class="pchk" data-act="done" data-id="${esc(e.id)}|${e.date}" aria-label="Marquer comme fait"></button>${item('edit-events', e.id, esc(e.title || 'À faire'), esc([e.date === today() ? 'Aujourd’hui' : fr(e.date), e.start && e.start.replace(':', ' h '), e.date < today() ? 'en retard' : ''].filter(Boolean).join(', ')), '', e.date < today() ? 'coral' : 'sun')}</div>`;
 const views = {
   home() {
     const t = today(), m = t.slice(0, 7), hour = new Date().getHours();
@@ -369,7 +440,7 @@ const views = {
     const head = (ic, label) => `<span class="cap3"><span class="pico">${icon(ic)}</span>${label}</span>`;
     return `<div class="home3">
       <section class="sky">${SCENE}<p class="cap">${fr(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p><h2>${hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour'}</h2></section>
-      ${ecoAsk()}
+      ${ecoAsk()}${leaveAlerts()}${backupAlert()}
       ${quickAdd()}
       ${go('budget', 'pay wide', 'Budget', `${head('budget', 'Budget de ' + fr(m + '-15', { month: 'long' }))}<span class="figure" data-k="sal">${now ? eur(now) : 'Profil à importer'}</span><span class="sub3">Il reste <span data-k="sal">${eur(left)}</span></span>${bars ? `<span data-k="sal">${bars}</span>` : ''}`)}
       ${go('today', 'day', 'Jour', `${head('today', 'Jour')}<span class="big3">${p === undefined ? 'Repas à noter' : p === '0' ? 'Pas de repas' : p === '66' ? 'PO' : 'Aude'}</span><span class="week3">${week}</span><span class="sub3">${hrs(L.overtimeTotals(S.overtime.filter(x => x.date.startsWith(m))).done)} sup ce mois</span>`)}
@@ -392,6 +463,7 @@ const views = {
       <h3>${p === undefined ? 'Quel repas pour ce jour ?' : p === '0' ? 'Pas de repas ce jour' : 'Repas noté : ' + (p === '66' ? 'PO' : 'Aude')}</h3>
       <div class="choices">${choice('66', 'PO', `<span data-k="sal">${eur(+S.settings.p66 || 0)}</span>`)}${choice('11', 'Aude', `<span data-k="sal">${eur(+S.settings.p11 || 0)}</span>`)}${choice('0', 'Aucun', 'pas de repas')}</div></section>
       ${alerts}
+      ${(list => list.length ? block(day === t ? 'Mon travail aujourd’hui' : 'Ce jour-là', list.map(eventItem).join('')) : '')(L.expand(S.events, day, day).filter(e => e.type !== 'todo'))}
       ${ficheDuJour() === null ? '' : block('Ma fiche du jour', ficheItem(ficheDuJour()))}
       ${miss.length ? `<section class="notice">${miss.length} jour(s) à compléter ${btn('pick', miss[miss.length - 1], 'Compléter')}</section>` : ''}
       <div class="stats"><div class="stat sun"><b>${n66 + n11}</b><span>repas ce mois</span><small>${n66} PO, ${n11} Aude</small></div>
@@ -414,7 +486,7 @@ const views = {
     const dayList = list.filter(e => e.date === sel), clashes = [y, y + 1].flatMap(a => L.fridayClashes(S.events, a)).filter(c => c.date >= today()), conf = L.conflicts(list);
     const quick = (type, label) => { const on = dayList.some(e => e.type === type); return `<button data-act="abs" data-id="${type}" class="${TONE[type]} ${on ? 'on' : ''}" aria-pressed="${on}">${label}</button>`; };
     const next = L.expand(S.events, today(), L.addDays(today(), 60)).filter(e => !L.ABSENCES.includes(e.type)).slice(0, 5);
-    return `${quickAdd()}<section class="calcard">${head()}<div class="cal">${cells}</div>${pays.length ? '<p class="legend"><span class="euro">€</span> jour de paiement</p>' : ''}</section>
+    return `${leaveAlerts()}${quickAdd()}<section class="calcard">${head()}<div class="cal">${cells}</div>${pays.length ? '<p class="legend"><span class="euro">€</span> jour de paiement</p>' : ''}</section>
       <section><div class="title"><h2 class="cap">${fr(sel, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div>${h[sel] ? `<p class="empty">${h[sel]}</p>` : ''}
       <div class="quick">${quick('conge', 'Congé')}${quick('rtt', 'RTT')}${quick('maladie', 'Maladie')}</div>
       <button class="wide ${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? 'main' : ''}" data-act="astreinte" data-k="sal">${astWeeks(L.mondayOf(sel).slice(0, 7)).includes(L.mondayOf(sel)) ? `Semaine d’astreinte, environ ${eur(astValue(L.mondayOf(sel)))}` : 'Je suis d’astreinte cette semaine'}</button>
@@ -425,7 +497,11 @@ const views = {
       ${clashes.map(c => `<section class="notice">Vendredi férié sur un RTT : ${fr(c.date, { day: 'numeric', month: 'long', year: 'numeric' })}, ${c.name}</section>`).join('')}
       ${conf.map(([a, b]) => `<section class="notice">Conflit le ${fr(a.date)} : ${esc(a.title || TYPES[a.type])} et ${esc(b.title || TYPES[b.type])}</section>`).join('')}
       ${leave()}${next.length ? block('À venir', next.map(eventItem).join('')) : ''}
-      ${btn('ics', '', 'Tout mettre dans le Calendrier de l’iPhone', 'wide')}`;
+      ${btn('ics', '', 'Tout mettre dans le Calendrier de l’iPhone', 'wide')}
+      <section><div class="title"><h2>Mon planning Excel</h2></div>
+      <label>Ton nom comme dans le planning<input type="text" data-change="planname" value="${esc(S.settings.planName || '')}" placeholder="Prénom Nom" autocomplete="off" autocapitalize="words"></label>
+      <label class="wide filebtn">Importer un ou plusieurs plannings (.xlsx)<input type="file" data-change="planning" accept=".xlsx" multiple></label>
+      ${S.planAt ? empty(`Dernier import : ${fr(S.planAt)}.`) : empty('Seule ta ligne est lue. Le fichier reste sur ton téléphone.')}</section>`;
   },
   budget() {
     const toggle = `<div class="toggle three">${[['budget', 'Résumé'], ['fixes', 'Prélèvements'], ['paie', 'Paie']].map(([k, l]) => btn('sub', k, l, sub === k ? 'on' : '')).join('')}</div>`;
@@ -447,9 +523,12 @@ const views = {
     if (noteTab === 'fiche' && !shelf) {
       const i = ficheDuJour(), door = (id, title, hint, tone) => `<button class="shelf ${tone}" data-act="shelf" data-id="${id}"><span class="pico">${icon('notes')}</span><span><b>${title}</b><small>${hint}</small></span></button>`;
       return toggle + door('appr', 'Apprentissage', `${FICHES.length} fiches, ${(S.lues || []).length} lues`, 'blue') + door('visite', 'Visite de poste', S.visites.length ? S.visites.length + ' visite(s)' : 'Mes documents de visite', 'green')
+        + door('carnet', 'Carnet d’expérience', (S.carnet || []).length ? S.carnet.length + ' intervention(s)' : 'Ce que j’ai appris sur le terrain', 'sun') + door('prep', 'Préparer une intervention', 'EPI, outillage, documents', 'violet')
         + block('Fiche du jour', i === null ? empty('Pas de fiche aujourd’hui : jour non travaillé.') : ficheItem(i));
     }
     const back = `<button class="back" data-act="shelf" data-id="">‹ Mes dossiers</button>`;
+    if (noteTab === 'fiche' && shelf === 'carnet') return toggle + back + carnetView();
+    if (noteTab === 'fiche' && shelf === 'prep') return toggle + back + prepView();
     if (noteTab === 'fiche' && shelf === 'visite') return toggle + back + visitList();
     if (noteTab === 'fiche' && shelf.startsWith('v:')) return visitForm(shelf.slice(2));
     if (noteTab === 'fiche') {
@@ -553,7 +632,7 @@ async function importModel(file) {
     await commit(`Document importé : ${form.sections.reduce((a, x) => a + x.items.length, 0)} lignes.`);
   } catch (e) { toast(e.message || 'Document illisible.'); }
 }
-const APP_VERSION = 24;
+const APP_VERSION = 26;
 /* va rechercher les fichiers en ligne sans toucher aux données ni à l'abonnement aux notifications */
 async function updateApp(b) {
   b.disabled = true; b.textContent = 'Recherche…';
@@ -696,8 +775,9 @@ function settings(page) {
 /* exports */
 async function share(name, type, content) {
   const file = new File([content], name, { type });
-  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') toast('Partage impossible.'); } return; }
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name !== 'AbortError') toast('Partage impossible.'); return false; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  return true;
 }
 /* agenda : un événement par élément, avec répétition et rappels */
 function vevent(e, stamp) {
@@ -744,7 +824,8 @@ const dataURL = blob => new Promise(ok => { const r = new FileReader(); r.onload
 async function backup() {
   const files = {};
   for (const n of [...S.notes, ...S.modeles]) if (n.file) { const b = await req(store('files').get(n.file)); if (b) files[n.file] = await dataURL(b); }
-  share(`ene10-sauvegarde-${today()}.json`, 'application/json', JSON.stringify({ app: 'ene10', state: S, files }));
+  const sent = await share(`ene10-sauvegarde-${today()}.json`, 'application/json', JSON.stringify({ app: 'ene10', state: S, files }));
+  if (sent) { S.backupAt = today(); await save(); render(); }
 }
 async function importProfile(file) {
   try {
@@ -809,6 +890,13 @@ document.addEventListener('click', async e => {
   else if (act === 'new-off') form('off', { date: id });
   else if (act === 'new-debit') form('money', { kind: 'out', cat: 'loyer', rec: true });
   else if (act === 'eco') ecoForm(id);
+  else if (act === 'xp') xpForm(id);
+  else if (act === 'xbilan') xpReport();
+  else if (act === 'xdel') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Confirmer ?'; return; } S.carnet = S.carnet.filter(x => x.id !== id); $('#dlg').close(); await commit('Supprimé.'); }
+  else if (act === 'ptype') { prepType = id; render(); }
+  else if (act === 'ptick') prepEdit(l => l[+id].done = !l[+id].done);
+  else if (act === 'prm') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Retirer ?'; return; } prepEdit(l => l.splice(+id, 1)); }
+  else if (act === 'preset') prepEdit(l => l.forEach(x => x.done = false));
   else if (act === 'new-exp') form('money', { kind: 'out', cat: id });
   else if (act === 'step') { const i = $('#dlg [name=h]'); i.value = Math.max(0.5, (+i.value || 0) + +id); }
   else if (act === 'abs') {
@@ -843,6 +931,14 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, { id } = f.dataset, data = Object.fromEntries(new FormData(f));
   let { kind } = f.dataset;
+  if (kind === 'prep') { const text = String(data.text || '').trim(); return text ? prepEdit(l => l.push({ text, done: false })) : toast('Écris d’abord ce qu’il faut ajouter.'); }
+  if (kind === 'xp') {
+    const title = String(data.title || '').trim();
+    if (!title) return fail(f, [['title', 'à remplir']]);
+    if (!data.date) return fail(f, [['date', 'à remplir']]);
+    S.carnet = [...(S.carnet || []).filter(x => x.id !== id), { id: id || uid(), title, date: data.date, fait: data.fait.trim(), probleme: data.probleme.trim(), solution: data.solution.trim() }];
+    $('#dlg').close(); return commit('Noté dans ton carnet.');
+  }
   if (kind === 'eco') {
     const amount = String(data.amount || '').replace(/\s|€/g, '').replace(',', '.');
     if (!/^\d+(\.\d{1,2})?$/.test(amount)) return fail(f, [['amount', 'écris une somme, par exemple 250 (ou 0)']]);
@@ -919,6 +1015,7 @@ function showWarning(f) {
   f.querySelector('#catRow').hidden = data.kind !== 'out';
 }
 for (const type of ['input', 'change']) document.addEventListener(type, e => { const f = e.target.closest('form[data-kind=money]'); if (f) { showWarning(f); f.querySelector('.main').textContent = 'Enregistrer'; delete f.dataset.confirmed; } });
+document.addEventListener('change', e => { const k = e.target.dataset.change; if (k === 'planname') { S.settings.planName = e.target.value.trim(); save(); } if (k === 'planning' && e.target.files.length) { const files = [...e.target.files]; e.target.value = ''; importPlanning(files); } });
 document.addEventListener('change', e => { if (e.target.dataset.change === 'modele' && e.target.files[0]) importModel(e.target.files[0]); });
 document.addEventListener('change', e => {
   const k = e.target.dataset.change;
@@ -927,7 +1024,7 @@ document.addEventListener('change', e => {
   if (k === 'profile' && e.target.files[0]) importProfile(e.target.files[0]);
   if (k === 'restore' && e.target.files[0]) restore(e.target.files[0]);
 });
-document.addEventListener('input', e => { if (e.target.dataset.input === 'fq') { fq = e.target.value; $('#flist').innerHTML = ficheList(); } if (e.target.dataset.input === 'q') { query = e.target.value; $('#list').innerHTML = noteList(); } });
+document.addEventListener('input', e => { if (e.target.dataset.input === 'fq') { fq = e.target.value; $('#flist').innerHTML = ficheList(); } if (e.target.dataset.input === 'xq') { xq = e.target.value; $('#xlist').innerHTML = xpList(); } if (e.target.dataset.input === 'q') { query = e.target.value; $('#list').innerHTML = noteList(); } });
 /* glisser le calendrier pour changer de mois */
 let touchX = null;
 document.addEventListener('touchstart', e => { touchX = e.target.closest('.calcard') ? e.touches[0].clientX : null; }, { passive: true });

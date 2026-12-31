@@ -183,7 +183,30 @@
   /* jour du bilan d'épargne : le 30, ou le dernier jour de février */
   const ecoDay = m => { const [y, n] = m.split('-').map(Number); return m + '-' + Math.min(30, new Date(y, n, 0).getDate()); };
 
-  function notifications({ events, settings: s, start, now, fiches, types, days = 45, eco = [] }) {
+  /* congés (1er mai au 30 avril) et RTT (cycle de 8 semaines) : ce qu'il reste à la date t, et jusqu'à quand */
+  function leave(events, s, t, now = t) {
+    const count = (type, from, to) => new Set(expand(events.filter(e => e.type === type), from, to).map(e => e.date).filter(d => { const w = at(d).getDay(); return w > 0 && w < 6 && !holidays(+d.slice(0, 4))[d]; })).size;
+    const cpStart = d => +d.slice(0, 4) - (d.slice(5) >= '05-01' ? 0 : 1);
+    const cs = s.cycleStart || '2027-01-04', cycle = d => addDays(cs, 56 * Math.floor(Math.round((at(d) - at(cs)) / 864e5) / 56));
+    const y = cpStart(t), from = cycle(t), out = [];
+    const add = (key, label, quota, used, tone, end) => { if (quota !== '' && quota !== undefined) out.push({ key, label, quota: +quota, left: +quota - used, tone, end }); };
+    add('cp', 'Congés', s.cpQuota, count('conge', y + '-05-01', (y + 1) + '-04-30') + (y === cpStart(now) ? +s.cpUsed || 0 : 0), 'green', (y + 1) + '-04-30');
+    add('rtt', 'RTT du cycle', s.rttQuota, count('rtt', from, addDays(from, 55)) + (from === cycle(now) ? +s.rttUsed || 0 : 0), 'violet', addDays(from, 55));
+    return out;
+  }
+  /* paiements dont le jour est connu, entre deux dates */
+  function payments(money, from, to) {
+    const out = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      const m = d.slice(0, 7), [y, n] = m.split('-').map(Number), len = new Date(y, n, 0).getDate();
+      for (const x of money) if (x.kind === 'out' && x.rec && !x.nodate && inMonth(x, m) && Math.min(+x.date.slice(8), len) === +d.slice(8)) out.push({ date: d, label: x.label || 'Paiement' });
+    }
+    return out;
+  }
+  const LEAVE_ALERTS = { cp: [90, 45, 14], rtt: [14, 7] };
+  const fr2 = d => d.slice(8) + '/' + d.slice(5, 7);
+
+  function notifications({ events, settings: s, start, now, fiches, types, days = 45, eco = [], money = [] }) {
     const out = [], today = iso(new Date(now)), end = addDays(today, days);
     const ms = (d, time) => new Date(d + 'T' + time + ':00').getTime();
     const push = (d, time, title, body, url) => { const t = typeof d === 'number' ? d : ms(d, time); if (t > now) out.push({ at: t, title, body, url }); };
@@ -195,6 +218,20 @@
     for (let d = today; d <= end; d = addDays(d, 1)) {
       const work = isWorkday(d, events), list = all.filter(e => e.date === d && open(e));
       if (d === ecoDay(d.slice(0, 7)) && !eco.includes(d.slice(0, 7))) push(d, '19:00', 'Mes économies', 'Combien as-tu économisé ce mois-ci ? Note la somme.', './#budget');
+      if (d.slice(8) === '01') push(d, '18:00', 'Sauvegarde du mois', 'Mets tes données à l’abri : ouvre ENE10 et touche Sauvegarder.', './#home');
+      for (const x of leave(events, s, d, today)) if (x.left > 0 && LEAVE_ALERTS[x.key].some(n => addDays(x.end, -n) === d)) push(d, '18:00', x.key === 'cp' ? 'Congés à poser' : 'RTT à poser', 'Il te reste ' + x.left + (x.key === 'cp' ? ' jour(s) de congés' : ' RTT') + ' avant le ' + fr2(x.end) + '.', './#plan');
+      if (at(d).getDay() === 0) {
+        const from = addDays(d, 1), to = addDays(d, 7), week = expand(events, from, to).filter(open), body = [];
+        if (week.some(e => e.type === 'astreinte')) body.push('Astreinte cette semaine');
+        const off = week.filter(e => ABSENCES.includes(e.type));
+        if (off.length) body.push('Absences : ' + off.map(e => types[e.type] + ' le ' + fr2(e.date)).join(', '));
+        const rdv = week.filter(e => !ABSENCES.includes(e.type) && e.type !== 'astreinte');
+        rdv.slice(0, 5).forEach(e => body.push(fr2(e.date) + (e.start ? ' ' + e.start.replace(':', ' h ') : '') + ' ' + name(e)));
+        if (rdv.length > 5) body.push('et ' + (rdv.length - 5) + ' autre(s)');
+        const pay = payments(money, from, to);
+        if (pay.length) body.push(s.pushHide ? pay.length + ' paiement(s)' : 'Paiements : ' + pay.map(p => p.label + ' le ' + fr2(p.date)).join(', '));
+        push(d, s.weekTime || '18:00', 'Ta semaine', (body.join('\n') || 'Rien de prévu.').slice(0, 600), './#plan');
+      }
       const lines = list.map(e => (e.start ? e.start.replace(':', ' h ') + ' ' : '') + name(e) + (e.type === 'heures' ? ' (' + String(e.h).replace('.', ',') + ' h)' : ''));
       if (s.summaryTime && (work || lines.length)) push(d, s.summaryTime, 'Ta journée', lines.length ? lines.join('\n') : 'Rien de prévu au calendrier.', './#today');
       if (!work) continue;
@@ -210,6 +247,6 @@
     return out.sort((a, b) => a.at - b.at).slice(0, 600);
   }
 
-  const api = { ecoDay, notifications, parseQuick, astreinteHeures, mondayOf, round2, iso, addDays, holidays, occurrences, expand, isWorkday, conflicts, fridayClashes, overtimeTotals, inMonth, share, budget, ABSENCES };
+  const api = { leave, payments, ecoDay, notifications, parseQuick, astreinteHeures, mondayOf, round2, iso, addDays, holidays, occurrences, expand, isWorkday, conflicts, fridayClashes, overtimeTotals, inMonth, share, budget, ABSENCES };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

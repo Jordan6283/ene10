@@ -300,3 +300,15 @@ section.calcard+section{margin-top:26px}
 .totals span{display:block;font-size:.85rem;color:var(--muted);font-weight:600}.totals b{display:block;font-size:1.4rem;white-space:nowrap;font-variant-numeric:tabular-nums}
 .yhead{display:flex;justify-content:space-between;align-items:center;padding:14px 0 8px;font-weight:800;font-size:1.1rem}
 .charge .cap{text-transform:capitalize}
+/* carnet et listes à préparer */
+textarea{width:100%}
+.shelf.sun .pico{background:#e07b00}.shelf.violet .pico{background:#5b3fc4}
+.prow{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--edge)}
+.pchk{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:54px;padding:8px 0;background:none;border-radius:0;text-align:left;font-weight:500;font-size:1.05rem;color:var(--fg)}
+.pchk i{width:26px;height:26px;flex:none;border-radius:8px;border:2px solid var(--muted)}
+.pchk i{position:relative}.pchk[aria-pressed=true] i{background:#3d7d10;border-color:#3d7d10}.pchk[aria-pressed=true] i::after{content:"";position:absolute;left:7px;top:3px;width:6px;height:12px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}
+.pchk[aria-pressed=true] span{color:var(--muted);text-decoration:line-through}
+.prm{background:none;color:var(--muted);padding:10px;flex:none}
+.home3>.notice{grid-column:1/-1;margin:0}.notice{flex-wrap:wrap}.notice button{flex:none}
+.toggle+.shelf{margin-top:14px}
+.filebtn{display:block;background:var(--soft);border-radius:14px;padding:14px;font-weight:700;margin-top:10px}.filebtn input{display:block;width:100%;margin-top:8px}
